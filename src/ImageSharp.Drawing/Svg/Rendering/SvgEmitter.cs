@@ -109,6 +109,38 @@ internal static partial class SvgEmitter
         int scopeDepth = document.MaxScopeDepth;
         Span<int> scopes = scopeDepth <= StackScopeDepth ? stackalloc int[StackScopeDepth] : new int[scopeDepth];
 
+        // The small filtered elements run at the same time before the walk; the walk takes their results in order.
+        SvgFilterPrefetch? prefetch = SvgFilterPrefetch.TryRun(canvas, document, viewport, destination, state.CallerTransform);
+        try
+        {
+            Walk(canvas, document, viewport, destination, ref state, scopes, prefetch);
+        }
+        finally
+        {
+            prefetch?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Walks the nodes of a document and records them; the body of <see cref="Draw(DrawingCanvas, SvgDocument, Matrix3x2, RectangleF)"/>.
+    /// </summary>
+    /// <param name="canvas">The canvas to record into.</param>
+    /// <param name="document">The document.</param>
+    /// <param name="viewport">The transform from document user space to local canvas coordinates.</param>
+    /// <param name="destination">The rectangle that clips the document, in local canvas coordinates.</param>
+    /// <param name="state">The emit state of the draw.</param>
+    /// <param name="scopes">The stack of open scopes, at least as deep as the scopes of the document.</param>
+    /// <param name="prefetch">The filter results computed ahead of the walk, or <see langword="null"/>.</param>
+    private static void Walk(
+        DrawingCanvas canvas,
+        SvgDocument document,
+        Matrix3x2 viewport,
+        RectangleF destination,
+        ref EmitState state,
+        scoped Span<int> scopes,
+        SvgFilterPrefetch? prefetch)
+    {
+        ReadOnlySpan<SvgRenderNode> nodes = document.Nodes;
         int restoreCount = canvas.SaveCount;
         _ = canvas.Save();
 
@@ -140,7 +172,7 @@ internal static partial class SvgEmitter
                     // The bounds of a filter node are its filter region, which bounds what the filter can paint.
                     if (Intersects(MapBounds(node.Bounds, viewport), destination))
                     {
-                        state.DrawFilter(in node, document.Filters[node.FilterIndex], destination);
+                        state.DrawFilter(in node, i, document.Filters[node.FilterIndex], destination, prefetch);
                     }
 
                     break;
@@ -217,6 +249,31 @@ internal static partial class SvgEmitter
 
         canvas.RestoreTo(restoreCount);
         state.Release();
+    }
+
+    /// <summary>
+    /// Returns whether the bounds of a node, in document user space, meet the destination: the test of the walk for draw,
+    /// filter, and clip nodes.
+    /// </summary>
+    /// <param name="bounds">The bounds in document user space.</param>
+    /// <param name="viewport">The viewport transform.</param>
+    /// <param name="destination">The destination rectangle.</param>
+    /// <returns><see langword="true"/> if the rectangles overlap or touch.</returns>
+    internal static bool IntersectsDestination(RectangleF bounds, Matrix3x2 viewport, RectangleF destination)
+        => Intersects(MapBounds(bounds, viewport), destination);
+
+    /// <summary>
+    /// Returns whether the layer of a layer or mask node is empty inside the destination, so that the walk skips its
+    /// content.
+    /// </summary>
+    /// <param name="bounds">The bounds of the node in document user space.</param>
+    /// <param name="viewport">The viewport transform.</param>
+    /// <param name="destination">The destination rectangle.</param>
+    /// <returns><see langword="true"/> if the walk skips the content.</returns>
+    internal static bool IsLayerOutsideDestination(RectangleF bounds, Matrix3x2 viewport, RectangleF destination)
+    {
+        Rectangle layer = ToLayerBounds(MapBounds(bounds, viewport), destination);
+        return layer.Width <= 0 || layer.Height <= 0;
     }
 
     /// <summary>

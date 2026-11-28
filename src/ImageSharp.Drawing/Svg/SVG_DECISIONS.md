@@ -502,6 +502,36 @@ Internal limits that are not options (constants in the code; `SVG_DESIGN.md` 10,
 - **To revisit**: this changes core behaviour for every user of `RenderScene`, not only for SVG. The WebGPU backend was not run (no GPU in the build environment) and keeps the old path. Not analysed further.
 - **Status**: chosen by the assistant, not confirmed by the user; 28 November 2026.
 
+#### D45. Small filtered elements run at the same time before the walk
+
+- **Question**: which filtered elements of a draw run at the same time, and when?
+- **Choice**: before the emitter walks the nodes, it plans every filter that the walk would run and runs at the same time those whose largest result has at most 131,072 pixels (`SvgFilterPrefetch.MaxElementPixels`), each on one thread, when at least two qualify, the degree of parallelism is not 1, and the allocator has no accumulative limit. Larger filters run in the walk as before, with the parallel bands of their primitives. The walk takes each result in document order; an exception of a run is thrown again when the walk reaches its node.
+- **Reason**: the 96 shadows of FilterShadows ran one after the other with parallel loops that cost more than they saved (default threads slower than one thread). The limit was chosen from a stage profile of 0, 32K, 128K, and 512K pixels (22.2): 32K leaves the cards of FilterChain out; 128K and 512K are equal within the spread; the smaller limit keeps the working memory of the concurrent runs smaller (up to the degree of parallelism times a few images of 128K pixels).
+- **Alternative**: run every filter in parallel (one large filter would lose its parallel bands); nested parallel loops; a limit per document size; no prefetch for an allocator with rules of its own.
+- **Where**: `src/ImageSharp.Drawing/Svg/Filters/SvgFilterPrefetch.cs`, `SvgFilterEngine.cs` (`CreatePlan`, `Plan.TryRun`), `src/ImageSharp.Drawing/Svg/Rendering/SvgEmitter.cs` (`Draw`, `Walk`); `tests/ImageSharp.Drawing.Tests/Svg/SvgFilterParallelTests.cs`; `SVG_DESIGN.md` 22.2.
+- **To revisit**: the limit, and the rule for allocators. The equality on any number of threads rests on the engine and the nested canvases giving the same pixels on one thread as on many, which the tests check for every filter feature document at two sizes.
+- **Status**: chosen by the assistant, not confirmed by the user; 28 November 2026.
+
+#### D46. Converted rows of filter results for replays
+
+- **Question**: when does the renderer of a filter result keep its texels converted to the pixel format, and how much may it keep?
+- **Choice**: a renderer of a result drawn on whole pixels keeps converted rows once it has filled more scanlines than the result has rows (from the second replay of a retained scene on), for a result of a draw (not an image or a pattern tile of the document) of at most 1,048,576 texels (`SvgTextureBrush.MaxConvertedTexels`), in pixel formats of at most 4 bytes. The rows are managed arrays that live as long as the renderer, which lives as long as its scene. The scene cache counts 4 bytes per texel of such results in the bytes of a kept scene.
+- **Reason**: a replay converted the same texels every time (19.3); the rows are a function of the texel and the opacity, so the bytes stay equal. The texel limit keeps the large results of the filter documents at 4000 pixels (12 million texels for FilterBlur) out, so the kept scenes of the cache of 22.1 still fit its 64 MB bound; the format limit keeps the rows within the bytes of the result.
+- **Alternative**: rows built on the first use (a single draw would pay); no limit; rows in a pooled buffer released with the scene; not counted in the cache bound.
+- **Where**: `src/ImageSharp.Drawing/Svg/Rendering/SvgTextureBrush.cs` (`GetConvertedRow`, `GetConvertedRowBytes`), `SvgTexture.cs` (`IsDrawResult`), `SvgSceneCache.cs` (`Record`), `src/ImageSharp.Drawing/Processing/Backends/DrawingBackendScene.cs` (`OwnedResources`, internal); `tests/ImageSharp.Drawing.Tests/Svg/SvgTextureReplayTests.cs`; `SVG_DESIGN.md` 22.2.
+- **To revisit**: the texel limit and the format limit; a scene that a caller retains with `CreateScene` (outside the cache) can grow by the converted rows of its results, at most the bytes of those results.
+- **Status**: chosen by the assistant, not confirmed by the user; 28 November 2026.
+
+#### D47. The image brush copies source pixels at full coverage under source composition
+
+- **Question**: may the core image brush write source pixels directly instead of blending them?
+- **Choice**: yes, for normal source composition at full opacity (the write-back of every apply barrier, and any image drawn with `Src`) into `Rgba32`, `Bgra32`, `Argb32`, `Abgr32`, `Rgb24`, and `Bgr24`: runs of coverage exactly 1 get the source pixel (the pixel of zeros for a transparent one), the rest blends in pieces that start at multiples of the vector width. A span inside the source region reads one run of the source row in every format and mode. Effects that can run on rows (the SVG mask effects) run on a pooled buffer without an image and a processor (`LayerEffect.ProcessesRows`, internal).
+- **Reason**: the write-back of the Dashboard mask effects (22.2); the per-pixel proof is the proof of the clear of the solid brush (19.2), and the formats are its 8-bit formats. 16-bit formats need an alpha of 0 or 1 for the proof and are left out.
+- **Alternative**: keep the blend; a copy for 16-bit formats where the alpha is 0 or the maximum.
+- **Where**: `src/ImageSharp.Drawing/Processing/ImageBrush.cs`, `Processing/Backends/DefaultDrawingBackend.cs` (`ExecuteApplyItem`), `Processing/LayerEffect.cs`, `Processing/Backends/FlushScene*.cs` (`ApplySceneItem.Effect`), `src/ImageSharp.Drawing/Svg/Rendering/SvgMaskLayerEffect.cs`; `tests/ImageSharp.Drawing.Tests/Processing/ImageBrushRendererTests.cs`, `tests/ImageSharp.Drawing.Tests/Svg/SvgMaskLayerEffectTests.cs`; `Processing/Backends/DEFAULT_DRAWING_BACKEND.md`.
+- **To revisit**: this changes core code for every user of `ImageBrush` and `Apply`; the WebGPU backend was not run.
+- **Status**: chosen by the assistant, not confirmed by the user; 28 November 2026.
+
 ## Part B: Decisions the User Made
 
 Only text that the user typed counts. The words are quoted where they are recorded.
