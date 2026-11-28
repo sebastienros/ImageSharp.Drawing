@@ -590,6 +590,31 @@ public sealed partial class DefaultDrawingBackend : IDrawingBackend
                 readRect.Height);
         }
 
+        if (item.Effect is { ProcessesRows: true } effect)
+        {
+            // The effect runs on a pooled snapshot of the same size and content as the image of the general path below
+            // (clean, then the overlap copied at the same place), and gives the pixels that its operation gives on that
+            // image (see LayerEffect.ProcessesRows). The write-back reads the snapshot with the same placement and wrap
+            // as the image brush of the general path, so the result is the same without the image and the processor.
+            using Buffer2D<TPixel> snapshot = configuration.MemoryAllocator.Allocate2D<TPixel>(
+                item.InputRect.Width,
+                item.InputRect.Height,
+                AllocationOptions.Clean);
+
+            CopyTargetToImage(target, readRect, snapshot.GetRegion());
+            effect.ProcessRows(configuration, snapshot);
+            BrushRenderer<TPixel> snapshotRenderer = ImageBrush.CreateRenderer(
+                configuration,
+                item.GraphicsOptions,
+                canvasWidth,
+                snapshot,
+                item.BrushBounds,
+                item.BrushOffset);
+
+            ExecuteApplyItemParallel(configuration, snapshotRenderer, item, target);
+            return;
+        }
+
         using Image<TPixel> sourceImage = new(configuration, item.InputRect.Width, item.InputRect.Height);
         CopyTargetToImage(target, readRect, sourceImage.Frames.RootFrame.PixelBuffer.GetRegion());
         sourceImage.Mutate(item.Operation);

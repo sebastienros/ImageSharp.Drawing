@@ -337,6 +337,10 @@ An apply item runs a caller-supplied image processor over a path region as part 
 
 Write-back uses Src semantics: the item's graphics options were cloned via `CloneForClearOperation` (Src alpha composition at full blend), so the processed pixels replace the covered region outright, including transparency, instead of blending over it. Rows preceding the barrier are guaranteed complete because segments execute in order.
 
+An effect that can run on rows (`LayerEffect.ProcessesRows`, internal; the luminance effects of SVG masks) skips the image and the processor: the backend copies the covered rectangle into a clean pooled `Buffer2D<TPixel>` of the same size, the effect processes it in place (`LayerEffect.ProcessRows`) with the conversions that its operation would make, and the write-back reads the buffer through the image brush renderer with the placement and wrap of the general path (`ImageBrush.CreateRenderer`, internal). The pixels are the same as with the image and the processor.
+
+The image brush renderer, which writes the processed pixels back, has two shortcuts that keep its pixels. A span whose columns all lie inside the source region reads one run of the source row (every wrap mode maps a coordinate inside the region to itself). Under normal source composition at full opacity, into a format with 8-bit channels and straight alpha or no alpha, it copies the source pixel into each pixel of a run of coverage exactly 1 (the pixel of zeros for a transparent source pixel) and blends the rest of the row in pieces that start at multiples of the vector width of the blender: the proof of the clear of the solid brush, applied per pixel.
+
 ## Layer Composition
 
 CPU layer composition is a separate concern from path rasterization.
@@ -378,7 +382,7 @@ Returned to the worker pool when the worker completes (`localFinally`); the path
 Created during execution and released with it:
 
 - the buffers of scoped layers (`ExecuteSceneSegments`), one per layer, from the memory allocator of the configuration
-- the temporary apply source image
+- the temporary apply source image, or the pooled snapshot buffer of an effect that runs on rows
 
 That ownership model keeps allocation and disposal aligned with real work lifetime.
 

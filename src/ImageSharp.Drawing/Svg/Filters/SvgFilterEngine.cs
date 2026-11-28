@@ -49,7 +49,9 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// to the degree of parallelism of the configuration (<see cref="RenderPrimitive"/>, <see cref="ForEachBand"/>), and
 /// the blur splits its own passes. The images of small elements stay on the calling thread. Measured on 4 cores: the
 /// bands take the chain document of the benchmark corpus at 1000 pixels from 49.4 ms to 33.5 ms, and a 16 by 16
-/// convolution at 4000 pixels from about 4.7 s to about 1.7 s.
+/// convolution at 4000 pixels from about 4.7 s to about 1.7 s. The filters of small elements of one draw run at the same
+/// time, each on one thread, before the emitter records them (<see cref="SvgFilterPrefetch"/>); a plan
+/// (<see cref="CreatePlan"/>) gives the size of a run before it executes.
 /// </para>
 /// </remarks>
 internal sealed class SvgFilterEngine
@@ -120,9 +122,33 @@ internal sealed class SvgFilterEngine
         out SvgTexture? texture,
         out Matrix3x2 textureToDevice)
     {
-        texture = null;
-        textureToDevice = default;
+        Plan? plan = CreatePlan(node, userToDevice, visible, maxPixels);
+        if (plan is null)
+        {
+            texture = null;
+            textureToDevice = default;
+            return false;
+        }
 
+        return plan.TryRun(configuration, out texture, out textureToDevice);
+    }
+
+    /// <summary>
+    /// Plans a filter for one draw: the scale of filter space and the area of every result, lowered until every result
+    /// fits the limits. Planning reads only the filter and the arguments, so it can run before the filter does, and
+    /// the run of the plan gives what <see cref="TryRender"/> gives with the same arguments.
+    /// </summary>
+    /// <param name="node">The filter node data.</param>
+    /// <param name="userToDevice">The transform from the user space of the filtered element to device space.</param>
+    /// <param name="visible">The device rectangle that can show the result.</param>
+    /// <param name="maxPixels">The largest number of pixels of one result.</param>
+    /// <returns>The plan, or <see langword="null"/> when the filter has nothing to draw.</returns>
+    internal static Plan? CreatePlan(
+        SvgFilterNode node,
+        Matrix3x2 userToDevice,
+        RectangleF visible,
+        int maxPixels)
+    {
         // Split the transform into the scale along the user axes and the remainder. With row vectors, the user x axis
         // maps to (M11, M12) and the user y axis to (M21, M22).
         Matrix3x2 m = userToDevice;
@@ -146,12 +172,14 @@ internal sealed class SvgFilterEngine
         if (!(scale.X > 0F) || !(scale.Y > 0F) || !float.IsFinite(scale.X) || !float.IsFinite(scale.Y)
             || !Matrix3x2.Invert(filterToDevice, out Matrix3x2 deviceToFilter))
         {
-            return false;
+            return null;
         }
 
         SvgFilterGraph[] graphs = node.Graphs;
         int count = graphs.Length;
-        SvgFilterEngine engine = new(graphs[0], configuration);
+
+        // The planning engine has no configuration: the areas depend only on the scale and the filter.
+        SvgFilterEngine engine = new(graphs[0], null!);
         RectangleF visibleFilter = TransformBounds(visible, deviceToFilter);
         Rectangle[][] areas = new Rectangle[count][];
         Rectangle[][] subregions = new Rectangle[count][];
@@ -200,7 +228,7 @@ internal sealed class SvgFilterEngine
 
             if (first == count)
             {
-                return false;
+                return null;
             }
 
             if ((largest <= maxPixels && longestSide <= MaxSide) || round == 4)
@@ -209,10 +237,10 @@ internal sealed class SvgFilterEngine
                 {
                     // The rounds did not settle, which needs a reach that grows faster than the scale shrinks. The
                     // result is not computed rather than exceeding the limit.
-                    return false;
+                    return null;
                 }
 
-                break;
+                return new Plan(node, first, regions, areas, subregions, sourceAreas, scale, translation, filterToDevice, largest);
             }
 
             float factor = MathF.Min(MathF.Sqrt(maxPixels / (float)largest), MaxSide / (float)longestSide) * 0.99F;
@@ -221,34 +249,6 @@ internal sealed class SvgFilterEngine
             visibleFilter = new RectangleF(visibleFilter.X * factor, visibleFilter.Y * factor, visibleFilter.Width * factor, visibleFilter.Height * factor);
             filterToDevice = Matrix3x2.CreateScale(1F / factor) * filterToDevice;
         }
-
-        // Run the chain forward. The content of the element is the source of the first filter; the sRGB result of each
-        // filter is the source of the next. When the walk stopped at a filter whose output nothing needs, the source of
-        // the first filter that runs is transparent.
-        SvgFilterImage? result = null;
-        for (int g = first; g < count; g++)
-        {
-            engine.graph = graphs[g];
-            SvgFilterImage? source = result;
-            result = engine.Execute(g == 0 ? node.Content : null, source, regions[g], areas[g], subregions[g], sourceAreas[g]);
-            source?.Dispose();
-            if (result is not null)
-            {
-                SvgFilterColor.Convert(result, SvgColorInterpolation.SRgb);
-            }
-        }
-
-        if (result is null)
-        {
-            return false;
-        }
-
-        // The result keeps its pooled buffer: the texture takes it over without a copy, and the caller owns the texture.
-        Rectangle area = result.Area;
-        texture = result.MoveToTexture();
-        result.Dispose();
-        textureToDevice = Matrix3x2.CreateTranslation(area.X, area.Y) * filterToDevice;
-        return true;
     }
 
     /// <summary>
@@ -763,5 +763,120 @@ internal sealed class SvgFilterEngine
         }
 
         return image;
+    }
+
+    /// <summary>
+    /// The plan of a filter for one draw (<see cref="CreatePlan"/>): the scale of filter space, the first filter of the
+    /// chain that runs, and the areas of its results.
+    /// </summary>
+    internal sealed class Plan
+    {
+        private readonly SvgFilterNode node;
+        private readonly int first;
+        private readonly Rectangle[] regions;
+        private readonly Rectangle[][] areas;
+        private readonly Rectangle[][] subregions;
+        private readonly Rectangle[] sourceAreas;
+        private readonly Vector2 scale;
+        private readonly Vector2 translation;
+        private readonly Matrix3x2 filterToDevice;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Plan"/> class.
+        /// </summary>
+        /// <param name="node">The filter node data.</param>
+        /// <param name="first">The first filter of the chain that runs.</param>
+        /// <param name="regions">The filter region of each filter of the chain in filter space.</param>
+        /// <param name="areas">The area of each result of each filter.</param>
+        /// <param name="subregions">The subregion of each primitive of each filter.</param>
+        /// <param name="sourceAreas">The area of <c>SourceGraphic</c> that each filter reads.</param>
+        /// <param name="scale">The number of filter pixels per user unit.</param>
+        /// <param name="translation">The position of the user space origin in filter space.</param>
+        /// <param name="filterToDevice">The transform from filter space to device space.</param>
+        /// <param name="largestPixels">The pixel count of the largest result of the run.</param>
+        public Plan(
+            SvgFilterNode node,
+            int first,
+            Rectangle[] regions,
+            Rectangle[][] areas,
+            Rectangle[][] subregions,
+            Rectangle[] sourceAreas,
+            Vector2 scale,
+            Vector2 translation,
+            Matrix3x2 filterToDevice,
+            long largestPixels)
+        {
+            this.node = node;
+            this.first = first;
+            this.regions = regions;
+            this.areas = areas;
+            this.subregions = subregions;
+            this.sourceAreas = sourceAreas;
+            this.scale = scale;
+            this.translation = translation;
+            this.filterToDevice = filterToDevice;
+            this.LargestPixels = largestPixels;
+        }
+
+        /// <summary>
+        /// Gets the pixel count of the largest result of the run: of the first filter that runs and of every later
+        /// one. It is at most the pixel limit of the plan.
+        /// </summary>
+        public long LargestPixels { get; }
+
+        /// <summary>
+        /// Runs the plan.
+        /// </summary>
+        /// <param name="configuration">The configuration: its allocator provides the buffers, its degree of parallelism bounds the threads of the primitives, and the source renders into nested canvases with it.</param>
+        /// <param name="texture">When this method returns <see langword="true"/>, contains the result, premultiplied sRGB, in a pooled buffer of the allocator of <paramref name="configuration"/>. The caller owns it and disposes it once nothing samples it.</param>
+        /// <param name="textureToDevice">When this method returns <see langword="true"/>, contains the transform from the texels of the result to device space.</param>
+        /// <returns><see langword="true"/> if the result has pixels to draw; otherwise, <see langword="false"/>.</returns>
+        public bool TryRun(Configuration configuration, out SvgTexture? texture, out Matrix3x2 textureToDevice)
+        {
+            texture = null;
+            textureToDevice = default;
+            SvgFilterGraph[] graphs = this.node.Graphs;
+            SvgFilterEngine engine = new(graphs[this.first], configuration)
+            {
+                Scale = this.scale,
+                Translation = this.translation,
+            };
+
+            // Run the chain forward. The content of the element is the source of the first filter; the sRGB result of
+            // each filter is the source of the next. When the walk stopped at a filter whose output nothing needs, the
+            // source of the first filter that runs is transparent.
+            SvgFilterImage? result = null;
+            for (int g = this.first; g < graphs.Length; g++)
+            {
+                engine.graph = graphs[g];
+                SvgFilterImage? source = result;
+                result = engine.Execute(
+                    g == 0 ? this.node.Content : null,
+                    source,
+                    this.regions[g],
+                    this.areas[g],
+                    this.subregions[g],
+                    this.sourceAreas[g]);
+
+                source?.Dispose();
+                if (result is not null)
+                {
+                    SvgFilterColor.Convert(result, SvgColorInterpolation.SRgb);
+                }
+            }
+
+            if (result is null)
+            {
+                return false;
+            }
+
+            // The result keeps its pooled buffer: the texture takes it over without a copy, and the caller owns the
+            // texture.
+            Rectangle area = result.Area;
+            texture = result.MoveToTexture();
+            result.Dispose();
+            textureToDevice = Matrix3x2.CreateTranslation(area.X, area.Y) * this.filterToDevice;
+            return true;
+        }
     }
 }

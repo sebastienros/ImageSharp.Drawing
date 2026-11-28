@@ -1201,6 +1201,7 @@ internal sealed partial class FlushScene : IDisposable
             controlItems[commandIndex] = new SceneControlItem(
                 new ApplySceneItem(
                     command.ApplyBarrier.Operation,
+                    command.ApplyBarrier.Effect,
                     outputRect,
                     outputRect,
                     command.ApplyBarrier.WriteBackOffset,

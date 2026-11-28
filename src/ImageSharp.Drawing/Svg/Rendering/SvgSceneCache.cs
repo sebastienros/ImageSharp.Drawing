@@ -40,8 +40,10 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// the recording released through its allocator. The count also holds the managed working objects of the emit and of the
 /// scene build, so it is at least what the scene keeps: for the benchmark documents at 100, 1000, and 4000 pixels it was
 /// 1.02 to 7.4 times the growth of the managed heap that holding the scene causes. It does not hold the brush renderers
-/// that the first replay adds to the scene, one small object per item. A scene above the byte bound is not kept; its key
-/// is noted so that it is not recorded again.
+/// that the first replay adds to the scene, one small object per item. It does hold the converted rows that the renderers
+/// of the filter results of the scene can keep from the second replay on, 4 bytes per texel of each such result
+/// (<see cref="SvgTextureBrush.GetConvertedRowBytes"/>), although the recording does not allocate them. A scene above the
+/// byte bound is not kept; its key is noted so that it is not recorded again.
 /// </para>
 /// <para>
 /// <b>Threads.</b> A lock guards the slots only while a draw looks up or stores a key; no lock is held while a scene is
@@ -378,6 +380,10 @@ internal sealed class SvgSceneCache
         // Everything that the recording allocated, on every thread, less the buffers that it released (see the remarks of
         // the class). Allocations of other threads in the meantime make the count larger, never smaller.
         bytes = GC.GetTotalAllocatedBytes(precise: true) - start - allocator.ReleasedBytes;
+
+        // The renderers of the filter results can keep converted rows once the scene replays, which the recording did
+        // not allocate; the count holds the most that they can keep.
+        bytes += SvgTextureBrush.GetConvertedRowBytes(scene?.OwnedResources);
         return scene;
     }
 

@@ -59,6 +59,7 @@ internal sealed class SvgTexture : IDisposable
     /// <param name="height">The height in pixels. It is greater than zero.</param>
     public SvgTexture(IMemoryOwner<Rgba32> owner, Memory<Rgba32> pixels, int width, int height)
     {
+        this.IsDrawResult = true;
         this.owner = owner;
         this.memory = pixels;
         this.Width = width;
@@ -79,6 +80,13 @@ internal sealed class SvgTexture : IDisposable
     /// Gets the height in pixels.
     /// </summary>
     public int Height { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the texture was created over a buffer of a draw: a filter result, which the canvas
+    /// or the retained scene of the draw owns. The textures of a document (images, pattern tiles) and the smaller levels
+    /// are not.
+    /// </summary>
+    public bool IsDrawResult { get; }
 
     /// <summary>
     /// Creates a texture from pixels with straight alpha, as decoders and the canvas produce them, by premultiplying

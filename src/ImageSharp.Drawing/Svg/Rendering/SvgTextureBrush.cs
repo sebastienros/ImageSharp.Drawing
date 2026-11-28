@@ -1,7 +1,9 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -28,6 +30,14 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// </remarks>
 internal sealed class SvgTextureBrush : Brush
 {
+    /// <summary>
+    /// The largest filter result, in texels, whose renderers keep converted rows: 4 MB of rows in a format of 4 bytes.
+    /// The results of the filter documents of the benchmark at 1000 pixels are below it; a result of a large region at a
+    /// large size (FilterBlur at 4000 pixels: 12 million texels) is not converted, so a kept scene does not hold its
+    /// texels twice.
+    /// </summary>
+    internal const long MaxConvertedTexels = 1 << 20;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="SvgTextureBrush"/> class.
     /// </summary>
@@ -103,12 +113,51 @@ internal sealed class SvgTextureBrush : Brush
         => HashCode.Combine(this.Texture, this.TextureToDrawing, this.Wrap, this.Nearest, this.Opacity);
 
     /// <summary>
+    /// Returns the largest number of bytes that the renderers of the filter results among the resources of a retained
+    /// scene can keep as converted rows when the scene replays (see <c>Renderer.GetConvertedRow</c>): 4 bytes per texel
+    /// of each result that a renderer may convert. The scene cache counts them in the bytes of a kept scene.
+    /// </summary>
+    /// <param name="resources">The resources that the scene owns, or <see langword="null"/>.</param>
+    /// <returns>The bytes.</returns>
+    internal static long GetConvertedRowBytes(IReadOnlyList<IDisposable>? resources)
+    {
+        long bytes = 0;
+        if (resources is not null)
+        {
+            foreach (IDisposable resource in resources)
+            {
+                if (resource is SvgTexture texture && IsConvertible(texture))
+                {
+                    bytes += (long)texture.Width * texture.Height * 4;
+                }
+            }
+        }
+
+        return bytes;
+    }
+
+    /// <summary>
+    /// Returns whether the renderers of a texture may keep converted rows: a filter result (a texture of a draw, which
+    /// the canvas or the scene owns) of at most <see cref="MaxConvertedTexels"/> texels.
+    /// </summary>
+    /// <param name="texture">The texture.</param>
+    /// <returns><see langword="true"/> if the renderers may keep converted rows.</returns>
+    private static bool IsConvertible(SvgTexture texture)
+        => texture.IsDrawResult && (long)texture.Width * texture.Height <= MaxConvertedTexels;
+
+    /// <summary>
     /// Samples the texture for each pixel of a scanline and blends it with the coverage.
     /// </summary>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
     private sealed class Renderer<TPixel> : BrushRenderer<TPixel>
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        /// <summary>
+        /// Whether a renderer of this pixel format can keep converted rows: formats of at most 4 bytes, so that the rows
+        /// take at most the bytes of the texture (see <see cref="GetConvertedRowBytes"/>).
+        /// </summary>
+        private static readonly bool CanConvertRows = Unsafe.SizeOf<TPixel>() <= 4;
+
         /// <summary>
         /// The largest magnitude of a texel offset and of a pixel coordinate for which <see cref="ApplyTranslated"/> applies.
         /// Every coordinate that the sampling arithmetic forms is then a multiple of one half below 2^23 in magnitude, so
@@ -133,6 +182,15 @@ internal sealed class SvgTextureBrush : Brush
         private readonly bool translated;
         private readonly int offsetX;
         private readonly int offsetY;
+
+        // Whether this renderer may keep converted rows: a filter result of at most MaxConvertedTexels texels in a format of
+        // at most 4 bytes.
+        private readonly bool convertsRows;
+
+        // The number of scanlines that ApplyTranslated has filled, and the converted texel rows of a replay (see
+        // GetConvertedRow); null until the renderer has filled more scanlines than the texture has rows.
+        private int translatedApplies;
+        private TPixel[]?[]? convertedRows;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="Renderer{TPixel}"/> class.
@@ -193,6 +251,7 @@ internal sealed class SvgTextureBrush : Brush
             {
                 this.offsetX = (int)inverse.M31;
                 this.offsetY = (int)inverse.M32;
+                this.convertsRows = CanConvertRows && IsConvertible(texture);
             }
         }
 
@@ -322,10 +381,35 @@ internal sealed class SvgTextureBrush : Brush
             int row = this.repeat ? Modulo(y + this.offsetY, this.height) : Math.Clamp(y + this.offsetY, 0, this.height - 1);
             ReadOnlySpan<Rgba32> texels = pixels.Slice(row * width, width);
             float scale = this.opacity / 255F;
+            int first = x + this.offsetX;
+
+            TPixel[]? converted = this.GetConvertedRow(row, texels, scale);
+            if (converted is not null)
+            {
+                // A covered pixel takes the converted texel, the value that the conversion below gives it; an uncovered
+                // pixel takes the pixel of zeros, which the conversion below gives the zero vector.
+                if (this.repeat)
+                {
+                    int column = Modulo(first, width);
+                    for (int i = 0; i < overlays.Length; i++)
+                    {
+                        overlays[i] = scanline[i] <= 0F ? default : converted[column];
+                        column = column == width - 1 ? 0 : column + 1;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < overlays.Length; i++)
+                    {
+                        overlays[i] = scanline[i] <= 0F ? default : converted[Math.Clamp(first + i, 0, width - 1)];
+                    }
+                }
+
+                return;
+            }
 
             // The first blend scratch row is free until the blend fills it.
             Span<Vector4> colors = workspace.GetBlendScratch(scanline.Length, 3)[..scanline.Length];
-            int first = x + this.offsetX;
             if (this.repeat)
             {
                 int column = Modulo(first, width);
@@ -354,6 +438,86 @@ internal sealed class SvgTextureBrush : Brush
             {
                 overlays[i] = scanline[i] <= 0F ? default : TPixel.FromAssociatedScaledVector4(colors[i]);
             }
+        }
+
+        /// <summary>
+        /// Returns a texel row of the texture converted to the pixel format with the opacity of the brush, for a renderer
+        /// that replays: the converted row of a retained scene that renders again.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The conversion of a texel is a function of the texel, the opacity, and the pixel format alone: the texel times
+        /// opacity / 255, converted with <c>FromAssociatedScaledVector4</c> (the bulk call for <see cref="Rgba32"/>,
+        /// which gives the byte of the per-pixel call for every float; see <see cref="Apply"/>). So a row converted once
+        /// with the same expression and the same calls gives every pixel the value that <see cref="ApplyTranslated"/>
+        /// computes for it.
+        /// </para>
+        /// <para>
+        /// A draw fills each texel row of a result about once, and a renderer is memoized by its scene item, so only a
+        /// renderer that has filled more scanlines than the texture has rows is replaying. Only then does it keep
+        /// converted rows: a single draw allocates nothing more. The rows are managed arrays, at most the size of the
+        /// texture in the pixel format, and live as long as the renderer, which lives as long as its scene. Several
+        /// workers can convert the same row at the same time; the first to publish it wins, and the others give equal
+        /// rows.
+        /// </para>
+        /// </remarks>
+        /// <param name="row">The texel row.</param>
+        /// <param name="texels">The texels of the row.</param>
+        /// <param name="scale">The opacity divided by 255.</param>
+        /// <returns>The converted row, or <see langword="null"/> when the renderer does not replay.</returns>
+        private TPixel[]? GetConvertedRow(int row, ReadOnlySpan<Rgba32> texels, float scale)
+        {
+            if (!this.convertsRows)
+            {
+                return null;
+            }
+
+            TPixel[]?[]? rows = Volatile.Read(ref this.convertedRows);
+            if (rows is null)
+            {
+                if (Interlocked.Increment(ref this.translatedApplies) <= this.height)
+                {
+                    return null;
+                }
+
+                _ = Interlocked.CompareExchange(ref this.convertedRows, new TPixel[]?[this.height], null);
+                rows = this.convertedRows!;
+            }
+
+            TPixel[]? converted = Volatile.Read(ref rows[row]);
+            if (converted is not null)
+            {
+                return converted;
+            }
+
+            converted = new TPixel[texels.Length];
+            Vector4[] colors = ArrayPool<Vector4>.Shared.Rent(texels.Length);
+            try
+            {
+                Span<Vector4> span = colors.AsSpan(0, texels.Length);
+                for (int i = 0; i < span.Length; i++)
+                {
+                    span[i] = ToVector(texels[i]) * scale;
+                }
+
+                if (typeof(TPixel) == typeof(Rgba32))
+                {
+                    PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.Configuration, span, converted);
+                }
+                else
+                {
+                    for (int i = 0; i < span.Length; i++)
+                    {
+                        converted[i] = TPixel.FromAssociatedScaledVector4(span[i]);
+                    }
+                }
+            }
+            finally
+            {
+                ArrayPool<Vector4>.Shared.Return(colors);
+            }
+
+            return Interlocked.CompareExchange(ref rows[row], converted, null) ?? converted;
         }
 
         /// <summary>
