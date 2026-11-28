@@ -43,7 +43,10 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// that the first replay adds to the scene, one small object per item. It does hold the converted rows that the renderers
 /// of the filter results of the scene can keep from the second replay on, 4 bytes per texel of each such result
 /// (<see cref="SvgTextureBrush.GetConvertedRowBytes"/>), although the recording does not allocate them. A scene above the
-/// byte bound is not kept; its key is noted so that it is not recorded again.
+/// byte bound is not kept; its key is noted so that it is not recorded again. A scene that fits then stores the coverage
+/// of its small fills (<see cref="FlushScene.StoreSmallFillCoverage"/>), so that its replays do not scan them again: at
+/// most <see cref="MaxStoredCoverageBytes"/> and at most the bytes that the bound leaves after the scene, counted exactly
+/// in the bytes of the scene, so a scene that fits without the stored coverage is still kept.
 /// </para>
 /// <para>
 /// <b>Threads.</b> A lock guards the slots only while a draw looks up or stores a key; no lock is held while a scene is
@@ -66,6 +69,14 @@ internal sealed class SvgSceneCache
     /// not kept.
     /// </summary>
     internal const long MaxBytes = 64L * 1024 * 1024;
+
+    /// <summary>
+    /// The largest number of bytes of stored coverage (<see cref="FlushScene.StoreSmallFillCoverage"/>) that one kept
+    /// scene holds, counted in its bytes. The stored coverage of the text benchmark documents takes 0.4 to 0.6 MB at 100
+    /// pixels, 1.3 to 1.7 MB at 1000 pixels, and 7.5 to 9.5 MB at 4000 pixels; a larger document stores the coverage of
+    /// its first small fills only.
+    /// </summary>
+    internal const long MaxStoredCoverageBytes = 16L * 1024 * 1024;
 
     /// <summary>
     /// The number of keys that a document notes as drawn once, or as too large to keep.
@@ -157,6 +168,29 @@ internal sealed class SvgSceneCache
             lock (this.kept)
             {
                 return this.keptBytes;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the bytes of the stored coverage of the kept scenes, which <see cref="KeptBytes"/> holds.
+    /// </summary>
+    internal long KeptStoredCoverageBytes
+    {
+        get
+        {
+            lock (this.kept)
+            {
+                long bytes = 0;
+                foreach (Slot? slot in this.kept)
+                {
+                    if (slot is { State: SlotState.Kept, Scene: DefaultDrawingBackendScene scene })
+                    {
+                        bytes += scene.Scene.StoredCoverageBytes;
+                    }
+                }
+
+                return bytes;
             }
         }
     }
@@ -295,6 +329,16 @@ internal sealed class SvgSceneCache
         try
         {
             scene = Record(canvas, document, viewport, destination, configuration, options, out bytes);
+
+            // A kept scene replays many times, so it stores the coverage of its small fills, which a replay then does not
+            // scan again; only within the bytes that the bound leaves, so that a scene that fits without the stored
+            // coverage is still kept.
+            if (scene is DefaultDrawingBackendScene cpuScene && bytes < this.maxBytes)
+            {
+                bytes += cpuScene.Scene.StoreSmallFillCoverage(
+                    configuration,
+                    Math.Min(MaxStoredCoverageBytes, this.maxBytes - bytes));
+            }
         }
         catch
         {

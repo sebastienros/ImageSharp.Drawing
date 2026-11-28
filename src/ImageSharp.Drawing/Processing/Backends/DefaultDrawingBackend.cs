@@ -396,7 +396,8 @@ public sealed partial class DefaultDrawingBackend : IDrawingBackend
                         sceneItem.ClipState,
                         sceneItem.PathClipState,
                         sceneItem.DestinationOffset,
-                        state);
+                        state,
+                        scene.StoredFillCoverage?[operation.ItemIndex]);
                     break;
 
                 case FlushScene.SceneOperationKind.StrokeItem:
@@ -676,6 +677,10 @@ public sealed partial class DefaultDrawingBackend : IDrawingBackend
     /// <param name="pathClipState">The retained path clip raster data captured with the retained scene item.</param>
     /// <param name="destinationOffset">The destination offset used to place clip descriptors.</param>
     /// <param name="state">The worker-local execution state.</param>
+    /// <param name="storedCoverage">
+    /// The stored coverage of the item (<see cref="FlushScene.StoreSmallFillCoverage"/>), which replaces the scan of the
+    /// band, or <see langword="null"/> to scan.
+    /// </param>
     private static void ExecuteFillOperation<TPixel>(
         BrushRenderer<TPixel> renderer,
         DefaultRasterizer.RasterizableItem item,
@@ -684,15 +689,11 @@ public sealed partial class DefaultDrawingBackend : IDrawingBackend
         DrawingClipState clipState,
         PreparedPathClipState? pathClipState,
         Point destinationOffset,
-        WorkerState<TPixel> state)
+        WorkerState<TPixel> state,
+        FlushScene.StoredCoverage? storedCoverage = null)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         DefaultRasterizer.RasterizableBandInfo bandInfo = item.Rasterizable.GetBandInfo(item.LocalRowIndex);
-        DefaultRasterizer.Context context = scratch.CreateContext(
-            bandInfo.IntersectionRule,
-            bandInfo.RasterizationMode,
-            bandInfo.LineCount);
-
         FillCoverageRowHandler<TPixel> rowHandler = new(
             renderer,
             target,
@@ -702,6 +703,18 @@ public sealed partial class DefaultDrawingBackend : IDrawingBackend
             state.BrushWorkspace,
             state,
             bandInfo.Interest);
+
+        if (storedCoverage is not null)
+        {
+            // The calls that the scan below would make, recorded from the same scan of the same band.
+            storedCoverage.Replay(item.LocalRowIndex, scratch.Scanline, ref rowHandler);
+            return;
+        }
+
+        DefaultRasterizer.Context context = scratch.CreateContext(
+            bandInfo.IntersectionRule,
+            bandInfo.RasterizationMode,
+            bandInfo.LineCount);
 
         DefaultRasterizer.ExecuteRasterizableItem(
             ref context,

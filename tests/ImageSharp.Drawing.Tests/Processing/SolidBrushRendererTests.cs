@@ -47,6 +47,17 @@ public class SolidBrushRendererTests
     [MemberData(nameof(OptionNames))]
     public void Fill_MatchesWholeRowBlend_Rgba32(string optionName) => AssertMatchesWholeRowBlend<Rgba32>(optionName);
 
+    /// <summary>
+    /// Fills over a backdrop whose pixels are each opaque or transparent, with color channels in both, so that the rows
+    /// that the solid brush blends itself for an opaque color (only alphas 0 and 255 under the row) and the rows that it
+    /// leaves to the blender (alphas of earlier translucent shapes and edges) both occur.
+    /// </summary>
+    /// <param name="optionName">The name of the graphics options.</param>
+    [Theory]
+    [MemberData(nameof(OptionNames))]
+    public void Fill_MatchesWholeRowBlend_Rgba32_OpaqueOrTransparentBackdrop(string optionName)
+        => AssertMatchesWholeRowBlend<Rgba32>(optionName, opaqueOrTransparent: true);
+
     [Theory]
     [MemberData(nameof(OptionNames))]
     public void Fill_MatchesWholeRowBlend_Bgra32(string optionName) => AssertMatchesWholeRowBlend<Bgra32>(optionName);
@@ -131,11 +142,11 @@ public class SolidBrushRendererTests
     [MemberData(nameof(OptionNames))]
     public void Clear_MatchesWholeRowBlend_L8(string optionName) => AssertClearMatchesWholeRowBlend<L8>(optionName);
 
-    private static void AssertMatchesWholeRowBlend<TPixel>(string optionName)
+    private static void AssertMatchesWholeRowBlend<TPixel>(string optionName, bool opaqueOrTransparent = false)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         DrawingOptions options = CreateOptions(optionName);
-        using Image<TPixel> expected = CreateBackground<TPixel>();
+        using Image<TPixel> expected = CreateBackground<TPixel>(opaqueOrTransparent);
         using Image<TPixel> actual = expected.Clone();
 
         expected.Mutate(c => c.Paint(options, canvas => DrawScene(canvas, Colors, color => new WholeRowBlendSolidBrush(color))));
@@ -251,7 +262,8 @@ public class SolidBrushRendererTests
     /// Creates a background with a different color and alpha in every pixel, so a fill that skipped the
     /// blend of a pixel whose result depends on the backdrop would show.
     /// </summary>
-    private static Image<TPixel> CreateBackground<TPixel>()
+    /// <param name="opaqueOrTransparent">Whether each pixel takes alpha 0 or 1 instead of any alpha.</param>
+    private static Image<TPixel> CreateBackground<TPixel>(bool opaqueOrTransparent = false)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         Image<TPixel> image = new(253, 181);
@@ -267,7 +279,7 @@ public class SolidBrushRendererTests
                     (state & 0xFF) / 255F,
                     ((state >> 8) & 0xFF) / 255F,
                     ((state >> 16) & 0xFF) / 255F,
-                    ((state >> 24) & 0xFF) / 255F);
+                    opaqueOrTransparent ? (state >> 24) & 1 : ((state >> 24) & 0xFF) / 255F);
                 image[x, y] = TPixel.FromScaledVector4(value);
             }
         }

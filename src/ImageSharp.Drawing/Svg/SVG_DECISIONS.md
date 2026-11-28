@@ -532,6 +532,26 @@ Internal limits that are not options (constants in the code; `SVG_DESIGN.md` 10,
 - **To revisit**: this changes core code for every user of `ImageBrush` and `Apply`; the WebGPU backend was not run.
 - **Status**: chosen by the assistant, not confirmed by the user; 28 November 2026.
 
+#### D48. The solid brush blends opaque colors over opaque and transparent `Rgba32` pixels itself
+
+- **Question**: may the core solid brush blend partly covered pixels without the blender of ImageSharp, and for which inputs?
+- **Choice**: yes, for an opaque color under normal source-over blending at full opacity into `Rgba32`, on a processor with fused multiply-add (`Fma.IsSupported`), for a piece of a row whose pixels all have alpha 0 or 255: one fused multiply-add per channel over an opaque pixel, the color with the alpha of the coverage over a transparent one. A piece with any other alpha, or with a positive coverage below 1e-30 over a transparent pixel, goes to the blender. No other pixel format, operator, or translucent color is admitted. An integer blend was not kept: none of three integer forms gave the bytes of the blender (the best, the exact area ratio, differs in 0.0003% of the cases by one level).
+- **Reason**: the blender converts each short row to `Vector4` and back through scalar remainders, which were 7% to 11% of the samples of the one-thread renders; in the benchmark documents every blended pixel had an opaque color and 97% to 100% of them an alpha of 0 or 255 under them (`SVG_DESIGN.md` 22.3). The reduction is exact for those two backdrops in every loop of the blender, and an exhaustive comparison over all channel pairs and coverage steps found no differing byte. The FMA condition makes the fused multiply-add the operation of the coverage mix of the blender, which uses `MultiplyAddEstimate`.
+- **Alternative**: the other 8-bit formats with a channel shuffle; translucent colors (they need the full equations); a 16-bit integer blend that changes 1,066 pixels by one level in 160 images of the test suite; leaving it to the blender work of ImageSharp itself.
+- **Where**: `src/ImageSharp.Drawing/Processing/SolidBrush.cs` (`FullCoverageSolidBrushRenderer.TryBlendOpaqueRgba32`, `BlendPartial`); `tests/ImageSharp.Drawing.Tests/Processing/SolidBrushRendererTests.cs`; `Processing/Backends/DEFAULT_DRAWING_BACKEND.md`.
+- **To revisit**: the proof is tied to the equations and the conversions of ImageSharp 5.0.0-alpha.0.38; a change of the blender of ImageSharp (a session works on it) must be checked against it again, with the comparison of 22.3. This changes core code for every user of `SolidBrush`.
+- **Status**: chosen by the assistant, not confirmed by the user; 28 November 2026.
+
+#### D49. Kept scenes store the coverage of their small fills
+
+- **Question**: may a kept scene of the scene cache keep the coverage that the scan of its fills produces, and how much?
+- **Choice**: yes. When the cache keeps a scene, it stores the scan output of every fill item whose bands hold at most 128 x 128 pixels (`FlushScene.MaxStoredCoverageItemPixels`), in the order of the items, at most 16 MB per scene (`SvgSceneCache.MaxStoredCoverageBytes`) and at most the bytes that the bound of the cache leaves after the scene; the bytes are counted exactly in the bytes of the scene. Replays hand the stored calls to the row handlers instead of scanning. A scene from `DrawingCanvas.CreateScene` stores nothing; a direct draw stores nothing.
+- **Reason**: the scan of the glyphs was most of a replay of the text documents (22.3); a glyph at 1000 pixels stores about 500 bytes. The item limit keeps large items (a background rectangle: few lines, many pixels) out; the byte limits keep a scene that fits without the stored coverage in the cache.
+- **Alternative**: store coverage in every retained scene (public behaviour of `CreateScene`; would need its own measurement); store on the first replay instead of when the scene is kept; another item limit; strokes as well; run-length coded values.
+- **Where**: `src/ImageSharp.Drawing/Processing/Backends/FlushScene.StoredCoverage.cs`, `DefaultDrawingBackend.cs` (`ExecuteFillOperation`), `src/ImageSharp.Drawing/Svg/Rendering/SvgSceneCache.cs` (`RecordAndDraw`, `MaxStoredCoverageBytes`); `tests/ImageSharp.Drawing.Tests/Svg/SvgSceneCacheTests.cs`; `SVG_DESIGN.md` 22.3.
+- **To revisit**: the limits; the second draw of a document (the one that records) also runs the scan of the small items once to store it. Measured in the review (`SVG_DESIGN.md` 22.3): about 2 to 4 ms for TextHeavy at 1000 pixels, so with the default threads its second draw was slower than before in two of three runs (by 2.4 and 3.0 ms), and the third draw gives back 5 to 6 ms; a document that is drawn exactly twice can pay this without a return. A document drawn at several sizes keeps more bytes per scene than before, so the bound of 64 MB can drop an older scene sooner.
+- **Status**: chosen by the assistant, not confirmed by the user; 28 November 2026.
+
 ## Part B: Decisions the User Made
 
 Only text that the user typed counts. The words are quoted where they are recorded.

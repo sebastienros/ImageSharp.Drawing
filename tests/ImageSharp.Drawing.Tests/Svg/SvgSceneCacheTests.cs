@@ -284,6 +284,53 @@ public class SvgSceneCacheTests
     }
 
     /// <summary>
+    /// A kept scene stores the coverage of its small fills within its counted bytes and within the bytes that the bound
+    /// leaves: with the default bound the text document stores the coverage of its glyphs; with a bound that leaves room
+    /// for half of it the scene is still kept and stores at most that room. Every draw equals the uncached draw.
+    /// </summary>
+    [Fact]
+    public void StoredCoverage_IsCountedWithinTheBound()
+    {
+        SvgDocument cached = Load("text-layout", cache: true);
+        SvgDocument uncached = Load("text-layout", cache: false);
+        RectangleF destination = new(0, 0, 200, 200);
+        using Image<Rgba32> expected = Draw<Rgba32>(uncached, 200, 200, canvas => canvas.DrawSvg(uncached, destination));
+
+        // The counted bytes of the scene without and with its stored coverage, over three recordings.
+        long sceneMax = 0;
+        long storedMin = long.MaxValue;
+        for (int recording = 0; recording < 3; recording++)
+        {
+            cached.SceneCache = new SvgSceneCache();
+            DrawAndCompare(3);
+            long stored = cached.SceneCache.KeptStoredCoverageBytes;
+            Assert.True(stored > 0);
+            Assert.True(stored <= SvgSceneCache.MaxStoredCoverageBytes);
+            Assert.True(cached.SceneCache.KeptBytes > stored);
+            sceneMax = Math.Max(sceneMax, cached.SceneCache.KeptBytes - stored);
+            storedMin = Math.Min(storedMin, stored);
+        }
+
+        // A bound that leaves room for about half of the stored coverage.
+        long room = storedMin / 2;
+        cached.SceneCache = new SvgSceneCache(SvgSceneCache.MaxScenes, sceneMax + room);
+        DrawAndCompare(4);
+        Assert.Equal(1, cached.SceneCache.KeptSceneCount);
+        Assert.True(cached.SceneCache.KeptStoredCoverageBytes > 0);
+        Assert.True(cached.SceneCache.KeptStoredCoverageBytes < storedMin);
+        Assert.True(cached.SceneCache.KeptBytes <= sceneMax + room);
+
+        void DrawAndCompare(int draws)
+        {
+            for (int i = 0; i < draws; i++)
+            {
+                using Image<Rgba32> actual = Draw<Rgba32>(cached, 200, 200, canvas => canvas.DrawSvg(cached, destination));
+                ImageComparer.Exact.VerifySimilarity(expected, actual);
+            }
+        }
+    }
+
+    /// <summary>
     /// The byte bound holds: with a bound that fits one scene, a second scene drops the first, and a scene above the bound
     /// is not kept and not recorded again. Every draw equals the uncached draw.
     /// </summary>
