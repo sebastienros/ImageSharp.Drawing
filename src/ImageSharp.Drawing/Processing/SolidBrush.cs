@@ -2,8 +2,10 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace SixLabors.ImageSharp.Drawing.Processing;
 
@@ -175,9 +177,30 @@ public sealed class SolidBrush : Brush
             || typeof(TPixel) == typeof(Rgb48);
 
         /// <summary>
+        /// The smallest coverage over a transparent backdrop that <see cref="TryBlendOpaqueRgba32"/> blends itself. Above
+        /// it, the product of a color channel of at least 1/255 and the coverage is a normal float, which the error bound
+        /// of that method needs; a smaller positive coverage sends the row to the blender.
+        /// </summary>
+        private const float MinimumTransparentBackdropCoverage = 1E-30F;
+
+        /// <summary>
+        /// Whether <see cref="TryBlendOpaqueRgba32"/> can apply to <typeparamref name="TPixel"/> on this machine: the pixel
+        /// format is <see cref="Rgba32"/>, and the processor fuses multiply-adds, so that the fused multiply-add of that
+        /// method is the operation that the coverage mix of the blender performs in every loop
+        /// (<c>MultiplyAddEstimate</c> fuses when the hardware supports it).
+        /// </summary>
+        private static readonly bool CanBlendOpaqueRgba32 = typeof(TPixel) == typeof(Rgba32) && Fma.IsSupported;
+
+        /// <summary>
         /// The pixel that a full-coverage pixel takes; see <see cref="TryGetFullCoveragePixel"/>.
         /// </summary>
         private readonly TPixel fullCoveragePixel;
+
+        /// <summary>
+        /// Whether the renderer blends partly covered pixels with <see cref="TryBlendOpaqueRgba32"/>: an opaque color under
+        /// normal source-over blending into <see cref="Rgba32"/> (the amount is 1, see <see cref="TryGetFullCoveragePixel"/>).
+        /// </summary>
+        private readonly bool blendsOpaqueRgba32;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="FullCoverageSolidBrushRenderer{TPixel}"/> class.
@@ -194,7 +217,14 @@ public sealed class SolidBrush : Brush
             TPixel color,
             TPixel fullCoveragePixel)
             : base(configuration, options, canvasWidth, color)
-            => this.fullCoveragePixel = fullCoveragePixel;
+        {
+            this.fullCoveragePixel = fullCoveragePixel;
+
+            // The blender converts the color with this call; its alpha must be exactly 1.
+            this.blendsOpaqueRgba32 = CanBlendOpaqueRgba32
+                && ReferenceEquals(this.Blender, PixelBlenders<TPixel>.NormalSrcOver)
+                && color.ToUnassociatedScaledVector4().W == 1F;
+        }
 
         /// <summary>
         /// Gets the pixel that the blender gives a full-coverage pixel under these options for every backdrop, when
@@ -297,7 +327,130 @@ public sealed class SolidBrush : Brush
                 return;
             }
 
+            this.BlendPartial(destinationRow, scanline, workspace);
+        }
+
+        /// <summary>
+        /// Blends the color into a row slice: with <see cref="TryBlendOpaqueRgba32"/> when the renderer and the row allow
+        /// it, otherwise with the blender.
+        /// </summary>
+        /// <param name="destinationRow">The destination row slice to shade.</param>
+        /// <param name="scanline">The coverage values, of the same length as <paramref name="destinationRow"/>.</param>
+        /// <param name="workspace">The worker-local scratch workspace for temporary blending buffers.</param>
+        private void BlendPartial(Span<TPixel> destinationRow, ReadOnlySpan<float> scanline, BrushWorkspace<TPixel> workspace)
+        {
+            if (this.blendsOpaqueRgba32
+                && TryBlendOpaqueRgba32(
+                    MemoryMarshal.Cast<TPixel, Rgba32>(destinationRow),
+                    scanline,
+                    Unsafe.As<TPixel, Rgba32>(ref Unsafe.AsRef(in this.fullCoveragePixel))))
+            {
+                return;
+            }
+
             this.Blend(destinationRow, scanline, workspace);
+        }
+
+        /// <summary>
+        /// Blends an opaque color into a row of <see cref="Rgba32"/> pixels with the coverage of each pixel, when every
+        /// pixel of the row is opaque or transparent, and gives the bytes of the blender of normal source-over at amount 1.
+        /// </summary>
+        /// <param name="destination">The destination row.</param>
+        /// <param name="coverage">The coverage values, of the same length as <paramref name="destination"/>.</param>
+        /// <param name="color">The opaque color; for this renderer the full-coverage pixel is the color.</param>
+        /// <returns>
+        /// <see langword="true"/> when the row was blended; <see langword="false"/>, with the row unchanged, when a pixel
+        /// has an alpha other than 0 and 255, or a transparent pixel has a positive coverage below
+        /// <see cref="MinimumTransparentBackdropCoverage"/>.
+        /// </returns>
+        /// <remarks>
+        /// <para>
+        /// The blender (<c>PixelBlenders.BlendWithCoverage</c> with the straight-alpha <c>NormalSrcOver</c> operator of
+        /// ImageSharp 5.0.0-alpha.0.38) converts each channel to <c>byte / 255</c>, composes the color <c>s</c> with alpha
+        /// 1 over the backdrop <c>b</c> with alpha <c>bA</c> (<c>PorterDuffFunctions.Over</c>), mixes the result <c>r</c>
+        /// with the backdrop by the coverage <c>c</c> (clamped to [0, 1], NaN to 0) in associated form
+        /// (<c>fma(rA * r - bA * b, c, bA * b)</c> per lane, fused in every loop on a processor with fused multiply-add),
+        /// divides the color lanes by the mixed alpha unless it is 0, and writes each lane as
+        /// <c>(byte)(clamp(x, 0, 1) * 255 + 0.5)</c>. Each pixel uses only its own four lanes, so a row can be blended
+        /// pixel by pixel. The two backdrops that this method admits reduce the equations without rounding, the same way
+        /// in the vector loops and the scalar loop, so the loop that a pixel would take in the blender does not matter.
+        /// </para>
+        /// <para>
+        /// Opaque backdrop (<c>bA = 1</c>): the weights of <c>Over</c> are <c>sA * bA = 1</c>, <c>bA - 1 = 0</c>, and
+        /// <c>sA - 1 = 0</c>, its color is <c>b * 0 + s * 0 + s * 1 = s</c> exactly (with or without fusing), and its alpha
+        /// <c>0 + 1 = 1</c>, so the division by alpha is a division by 1. The associated forms are <c>s * 1 = s</c> and
+        /// <c>b * 1 = b</c>, the mixed alpha is <c>fma(1 - 1, c, 1) = 1</c>, and the mixed color lane is
+        /// <c>fma(s - b, c, b)</c>, the expression below, divided by 1. The alpha lane computes the same expression with
+        /// <c>s = b = 1</c>, which gives 1 and the byte 255.
+        /// </para>
+        /// <para>
+        /// Transparent backdrop (<c>bA = 0</c>, any color channels): the weights are 0, 0, and 1, so <c>r = s</c> with
+        /// alpha 1; the associated backdrop is the zero vector, the mixed alpha is <c>fma(1, c, 0) = c</c>, and the mixed
+        /// color lane is <c>round(s * c)</c>. For <c>c = 0</c> the color is not divided and every lane is 0, which gives
+        /// the pixel of zeros. For <c>c &gt; 0</c> the alpha byte is the conversion of <c>c</c>, and the color lane is
+        /// <c>q = round(round(s * c) / c)</c>. With <c>s = round(k / 255)</c> for the byte <c>k</c> of the color and
+        /// <c>s * c</c> a normal float (<see cref="MinimumTransparentBackdropCoverage"/>), each rounding has a relative
+        /// error of at most <c>2^-24</c>, so <c>|q - k / 255| &lt; 2^-22</c> and <c>255 * q</c> is within <c>1e-4</c> of
+        /// <c>k</c>; the conversion gives <c>k</c>. For <c>k = 0</c>, <c>q = 0</c> exactly.
+        /// </para>
+        /// <para>
+        /// The conversions are the same operations: <c>byte / 255</c> is a correctly rounded division in the blender and
+        /// here, and the conversion back clamps, scales by 255, adds one half, and truncates, which the scalar conversion of
+        /// the blender gives for every float as well.
+        /// </para>
+        /// </remarks>
+        private static bool TryBlendOpaqueRgba32(Span<Rgba32> destination, ReadOnlySpan<float> coverage, Rgba32 color)
+        {
+            // Check the whole row first, so that a row that the blender must take stays unchanged.
+            for (int i = 0; i < destination.Length; i++)
+            {
+                byte alpha = destination[i].A;
+                if (alpha == byte.MaxValue)
+                {
+                    continue;
+                }
+
+                if (alpha != 0)
+                {
+                    return false;
+                }
+
+                float c = coverage[i];
+                if (c > 0F && c < MinimumTransparentBackdropCoverage)
+                {
+                    return false;
+                }
+            }
+
+            // The color as the blender converts it: (R, G, B, A) / 255 in lanes 0 to 3, the memory order of Rgba32.
+            Vector128<float> source = color.ToUnassociatedScaledVector4().AsVector128();
+            Vector128<float> maximum = Vector128.Create(255F);
+            Vector128<float> half = Vector128.Create(.5F);
+            for (int i = 0; i < destination.Length; i++)
+            {
+                // The clamp of the blender: NaN to 0, values in [0, 1] keep their bits.
+                float c = coverage[i];
+                c = c >= 0F ? c : 0F;
+                c = c > 1F ? 1F : c;
+
+                ref Rgba32 pixel = ref destination[i];
+                if (pixel.A == 0)
+                {
+                    pixel = c > 0F ? new Rgba32(color.R, color.G, color.B, (byte)(int)((c * 255F) + .5F)) : default;
+                    continue;
+                }
+
+                // The four bytes widen to four int lanes, which convert exactly to float and divide by 255.
+                Vector128<byte> bytes = Vector128.CreateScalarUnsafe(Unsafe.As<Rgba32, uint>(ref pixel)).AsByte();
+                Vector128<float> backdrop = Vector128.ConvertToSingle(Vector128.WidenLower(Vector128.WidenLower(bytes)).AsInt32()) / maximum;
+                Vector128<float> mixed = Fma.MultiplyAdd(source - backdrop, Vector128.Create(c), backdrop);
+                mixed = Vector128.Min(Vector128.Max(mixed, Vector128<float>.Zero), Vector128<float>.One);
+                Vector128<uint> levels = Vector128.ConvertToInt32((mixed * maximum) + half).AsUInt32();
+                Vector128<ushort> narrow = Vector128.Narrow(levels, levels);
+                Unsafe.As<Rgba32, uint>(ref pixel) = Vector128.Narrow(narrow, narrow).AsUInt32().ToScalar();
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -376,7 +529,7 @@ public sealed class SolidBrush : Brush
 
                 if (fillStart > blendStart)
                 {
-                    this.Blend(destinationRow[blendStart..fillStart], scanline[blendStart..fillStart], workspace);
+                    this.BlendPartial(destinationRow[blendStart..fillStart], scanline[blendStart..fillStart], workspace);
                 }
 
                 destinationRow[fillStart..fillEnd].Fill(pixel);
@@ -385,7 +538,7 @@ public sealed class SolidBrush : Brush
 
             if (blendStart < length)
             {
-                this.Blend(destinationRow[blendStart..], scanline[blendStart..], workspace);
+                this.BlendPartial(destinationRow[blendStart..], scanline[blendStart..], workspace);
             }
         }
     }

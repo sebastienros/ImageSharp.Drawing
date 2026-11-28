@@ -180,6 +180,8 @@ The output is `RasterizableGeometry`. The stroke builders (`CreatePathStrokeRast
 
 It does not revisit the original contour data. It receives a `RasterizableItem` over retained data plus the band's `RasterizableBandInfo` and performs the minimum work needed to emit coverage rows for that band.
 
+Its output depends only on the retained geometry and the band. A retained scene that the SVG scene cache keeps runs it once per band of each small fill item with a recording handler and later hands the recorded calls to the row handler instead (`FlushScene.StoreSmallFillCoverage`, see `DEFAULT_DRAWING_BACKEND.md`).
+
 ```mermaid
 sequenceDiagram
     participant Exec as ExecuteRasterizableItem
