@@ -612,6 +612,98 @@ Internal limits that are not options (constants in the code; `SVG_DESIGN.md` 10,
 - **To revisit**: the argument that a key implies one reference chain is an inference from where keys are given (`SVG_DESIGN.md` 22.6); a new place that gives a key inside a `use` expansion or referenced content must keep it true.
 - **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
 
+### Code review after phase 7 (`SVG_DESIGN.md` 22.8)
+
+#### D56. Font-relative dash lengths compute at the declaring element; a math function with a percentage keeps its font-relative terms
+
+- **Question**: when a shape inherits a `stroke-dasharray` with `em`, `ex`, or `ch`, which font do the lengths take, and what happens to a math function that mixes a percentage with a font-relative length?
+- **Choice**: lengths in `em`, `ex`, `ch`, and math functions without a percentage become pixels at the element that declares the list, with its font size and, for `ch`, its font (CSS Values 4 computed values). A percentage, and a math function with a percentage, stay as they are: they refer to the viewport of the painted element, and the font-relative terms of such a function still resolve with the font size of the painted element, as for `stroke-width` and `stroke-dashoffset` before this change. The computed lists go to the dash table of the style context and are kept per list and per value that the conversion reads: the font size, the advance of "0" when a length uses `ch` or a math function, and the root font size and viewport size of the unit basis.
+- **Reason**: the Chromium oracle draws 10-unit dashes for `<g font-size="10" stroke-dasharray="1em"><path font-size="40"/></g>` (and for `ex`, `ch`, `calc(1em + 2px)`, a style sheet, `var()`, `inherit`, and `use`); this renderer drew 40. Chromium also resolves `calc(1em + 0%)` at the declaring element (10, this renderer 40); that case is the open part.
+- **Alternative**: rewrite a math function with a percentage into one whose font-relative terms are pixels (an expression copy per computation, in a table of the context); this would also fix `stroke-width` and `stroke-dashoffset` with `calc(1em + 1%)`, which have the same gap.
+- **Where**: `src/ImageSharp.Drawing/Svg/Css/SvgDashArray.cs` (`IsFontRelative`, in the sign bit of the count, so the styles do not grow), `Css/SvgPropertyParser.cs` (the `stroke-dasharray` case), `Resolve/SvgStyleContext.cs` (`ToComputedDashArray`), `Resolve/SvgComputedStyle.cs` (`Compute`); test `SvgCssUnitTests.FontRelativeDashLengths_ComputeAtTheDeclaringElement`.
+- **To revisit**: the math function case above. A document with font-relative dash lists keeps one table range per list and distinct set of those values. The package first keyed the ranges by the reference of the text style, which gave a range per computation of a style that declares a text property; the review changed the key.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D57. A use child of a clipPath keeps the clip-path of the shape it references
+
+- **Question**: does the `clip-path` of a shape that a `use` child of a `clipPath` references apply to the clip region, and how does it combine with a `clip-path` on the `use` element?
+- **Choice**: yes. The clip of the shape applies in the user space of the shape (after the `x` and `y` of the `use` element), with the object bounding box of the shape for `objectBoundingBox` units and basic shapes; the clip of the `use` element applies in its own user space; both intersect the geometry of the child.
+- **Reason**: the Chromium oracle draws exactly this (six probes: the shape's clip alone, both clips, a basic shape, a moved `use`, a union with a second child, `objectBoundingBox` units). A shape child already kept its own clip.
+- **Alternative**: none found; the specification (CSS Masking 1) says the referenced content is the clip geometry, and the clip of the referenced element is part of how it renders.
+- **Where**: `src/ImageSharp.Drawing/Svg/Resolve/SvgResolver.Clip.cs` (`TryGetClipChild`, `CreateChildClip`, `ClassifyChildClip`, `BeginChildClipScope`); test `SvgCompositingTests.ClipPath_UseChildKeepsTheClipOfItsShape`.
+- **To revisit**: a `use` child whose target is a `use` element still adds nothing (unchanged).
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D58. A shape whose geometry attributes use ch or a math function is not shared between use instances
+
+- **Question**: may the resolve share the path of a `rect`, `circle`, `ellipse`, or `line` whose attributes use `ch` between `use` instances with different fonts?
+- **Choice**: no. The reader marks such an element (`SvgElement.HasFontGeometry`, a flag in the padding of the struct) when an attribute has the unit `ch` or is a math function, and the shape cache builds its path for every instance. Shapes without such units keep the cache as before; a shape whose geometry comes from CSS is already keyed by its style, which names its font.
+- **Reason**: two instances of `<rect width="10ch"/>` with Open Sans and Wendy One at 20px drew 114.36 twice; Chromium draws 110 and 130 (it rounds `ch`, D13).
+- **Alternative**: key the cache by the font (a reference per element, or the advance of "0"); a math function that has no `ch` could be told apart by its expression. Both cost more code for a rare case.
+- **Where**: `src/ImageSharp.Drawing/Svg/Parsing/SvgElement.cs`, `Parsing/SvgReader.cs` (`Tables.HasFontGeometry`), `Resolve/SvgResolver.cs` (`GetShape`); test `SvgCssUnitTests.Ch_InTheGeometryOfAUsedShape_RefersToTheFontOfEachInstance`.
+- **To revisit**: a document with many instances of a shape with a math function in an attribute builds its path per instance.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D59. The text layout cache compares computed styles by value
+
+- **Question**: when may a text element reuse a layout that was made for another computation of its style?
+- **Choice**: when the viewport is equal and every member of the computed style is equal by value (`SvgComputedStyle.ValueEquals`): the members of the struct, and the text, filter, and geometry values member by member, with numbers compared by `float.Equals` (NaN marks `none` in text values). Values that every computation of one declaration shares by reference compare by reference: the font family list (by value if the references differ), the feature settings, the filter list, the path of `d`, the CSS transform, the basic shape of a reference, and the custom properties.
+- **Reason**: `ValueType.Equals` boxed the struct and compared the shared parts by reference, so a text with its own `font-family` was laid out three times in a clipped group (two box queries and the draw), twice in a masked group, and once per `use` instance with equal values.
+- **Alternative**: compare the style keys of D50/D54 (a key names one style value; cheaper, but a style without a kept key, such as each `use` instance, would still lay out again); compare only the inherited properties (the layout holds the styles of its spans, which inherit, and the draw reads their fill and stroke, so a missed property would draw the wrong paint).
+- **Where**: `src/ImageSharp.Drawing/Svg/Resolve/SvgComputedStyle.Equality.cs`, `Resolve/SvgResolver.Text.cs` (`GetTextLayout`), `Text/SvgTextResolveState.cs` (`LayoutCount`), `Resolve/SvgResolver.cs` (`ResolveDocument` is internal for the test); test `SvgResolverTests.TextLayouts_AreSharedByStylesWithEqualValues`.
+- **To revisit**: a new member of the computed style, of `SvgTextStyle`, `SvgFilterStyle`, or `SvgGeometryStyle` must be added to `ValueEquals`; a missing member makes two styles that differ in it share a layout. The test `SvgResolverTests.ValueEquals_SeesEveryMemberOfTheComputedStyle` changes every settable member in turn and fails for a member that the comparison does not see.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D60. transform-box: fill-box on a nested svg or a symbol refers to the box of its content in content coordinates
+
+- **Question**: which box does `transform-box: fill-box` (or `stroke-box`) of a nested `svg` or a `symbol` use, and does a referencing `use` element size it?
+- **Choice**: the box of the content in the coordinate system of the content (inside the view box and the `x` and `y` of the viewport), with the viewport size that the `use` element gives; its numbers apply in the user space of the element. A group (`g`) with `fill-box` around a nested `svg` keeps the box in its own user space.
+- **Reason**: the Chromium oracle draws this for every probe (symbol and nested svg through `use`, the transform attribute, a direct nested svg, a viewport with `x` and no view box, percentages in the content of a sized symbol, a view box with an offset origin). The specification does not say in which coordinate system the box of an element that establishes a new coordinate system is taken; D1 then takes Chromium. Before, the render walk took the box in the user space of the element without the size of the `use` element, and the box walks with it.
+- **Alternative**: the box in the user space of the element (mapped through the view box), which is the object bounding box that the ancestors use; this renderer drew that before.
+- **Where**: `src/ImageSharp.Drawing/Svg/Resolve/SvgResolver.Geometry.cs` (`TryGetStyledLocalTransform`, `TryGetViewportContentBox`), `Resolve/SvgResolver.cs` and `Resolve/SvgResolver.ClipShape.cs` (the callers pass the size of the `use` element); tests `SvgSvg2FeatureTests.FillBoxOfAViewport_IsTheBoxOfItsContent`, `FillBoxOfASymbol_TakesTheSizeOfTheUseElement`.
+- **To revisit**: nested viewports with `fill-box` at every level still compute the box of their content once per level in the walk (their boxes are not kept, D55).
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D61. The walk asks for the box of transform-box with the style key and depth of the element
+
+- **Question**: may the walk take the box of a group with `transform-box: fill-box` from the boxes that box queries of its ancestors kept (D55)?
+- **Choice**: yes. The render walk and the stroke box walk ask for that box with the style key and the depth of the element, so a group takes the kept box; before, the context had no key and every level computed the box of its whole subtree again. The depth of the walk and of the box walks counts the same way, so the keys meet.
+- **Reason**: nested groups with `fill-box` around 1,000 shapes loaded in 10 to 41, 28, and 125 ms at depths 20, 100, and 400 (quadratic); now 12, 13, and 16 ms (load, best of three runs on a shared machine).
+- **Alternative**: pass the box down from the walk (the walk does not compute boxes before it needs them); a separate cache keyed by element.
+- **Where**: `src/ImageSharp.Drawing/Svg/Resolve/SvgResolver.cs` (`ResolveElement`, the overload of `TryGetLocalTransform` with depth and key), `SvgResolver.ClipShape.cs` (`TryGetChildrenStrokeBoundingBox`), `SvgResolver.Geometry.cs`; test `SvgSvg2HostileDocumentTests.FillBoxTransformsOfNestedGroups_LoadInLinearTimeInTheDepth`.
+- **To revisit**: the argument of D55 (a key implies one reference chain) now also covers these queries; a document with `fill-box` groups creates the style cache of D54 at its first such group.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D62. Font chains share the fallback order after the family list
+
+- **Question**: may chains with different `font-family` lists share the part of the fallback order that does not depend on the list?
+- **Choice**: yes. A chain keeps the faces of its own list; the fallback families, the default family, and the collection are one `SvgFontFallback` per weight, style, stretch, and kind of list (a list that matched a face, or one that matched none, where the default family is the primary family). It caches its answers per code point and per sequence. The chain keeps no cache of its own.
+- **Reason**: the selected face of a character is the first face of the order that has it, and a face of the shared order that is also in the list of the chain was tried before without success, so the answer does not change (the face dump of all 1,844 SVG files of the test inputs, with two font setups each, is equal). With 2,000 `tspan` elements with distinct family lists and one emoji each, the load allocated 10.3 MB more than with one shared list (system fonts) and 4.1 MB (test fonts); now 0.85 MB and 1.5 MB.
+- **Alternative**: one cache of answers per code point for the whole load (the answer depends on the list, so the key would be the list); keep a per-chain cache for long lists (a list that matches many faces now tests each of them for every grapheme that the primary face lacks; each test is a cmap lookup).
+- **Where**: `src/ImageSharp.Drawing/Svg/Text/SvgFontFallback.cs`, `Text/SvgFontChain.cs`, `Text/SvgFontMatcher.cs` (`GetFallback`, `CollectionScans`); test `SvgResolverTests.FallbackOrder_IsSharedByDistinctFamilyLists`.
+- **To revisit**: the time of the 2,000-element document was not separated on the shared machine; the allocation was.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D63. Media features take the values of the Chromium oracle for an SVG document rendered as an image
+
+- **Question**: which media features are known, and what values do they have?
+- **Choice**: the values that the Chromium oracle reports when it renders an SVG document as an image: `prefers-color-scheme: light`, `prefers-reduced-motion`, `prefers-contrast`, and `prefers-reduced-transparency: no-preference`, `color-gamut: srgb`, `dynamic-range: standard`, `hover`, `any-hover`, `pointer`, `any-pointer`: `none`, `scripting: none`, `update: fast`, `forced-colors: none`, `display-mode: browser`, `overflow-block` and `overflow-inline: scroll`, `device-posture: continuous`, `resolution: 1dppx` (also `dpi`, `dpcm`, `x`), `color`, `color-index`, `monochrome`, and `grid`: 0, and one viewport segment on each axis. `inverted-colors`, `prefers-reduced-data`, `video-dynamic-range`, and features that Chromium does not know stay unknown. Lengths, integers, and ratios take math functions. The media types were already as in Chromium.
+- **Reason**: rules under such queries never applied; the case that counts is the image rendering of the oracle, where 277 of 284 probe queries now draw as in Chromium (before: 175, mostly the media types, the size queries, and queries that are false or unknown in both).
+- **Alternative**: load options for the color scheme and the other preferences (new public API; D25 also has no color scheme); `color: 8` for a color screen (Chromium reports 0 in the image case).
+- **Where**: `src/ImageSharp.Drawing/Svg/Css/SvgCssMediaQuery.cs`; test `SvgStyleSheetTests.Media_EvaluatesTheFeaturesOfAnImageAsChromium`.
+- **To revisit**: not as in Chromium: `device-width`, `device-height`, `device-aspect-ratio` stay unknown (Chromium reports a device of size 0, and matches `(device-aspect-ratio: 1/1)`); a math function of a resolution is unknown (Chromium evaluates `calc(1dppx)`); an exact value compares exactly, as Media Queries 4 defines, where Chromium matches `(resolution: 37.7dpcm)` (it rounds a dpcm value to whole dpi) and `(width: 100.01px)`.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D64. A number without a unit is a length in a style sheet only for the properties that SVG defines; a style attribute also takes it for the properties of the unitless length quirk
+
+- **Question**: where may a length be a number without a unit?
+- **Choice**: in a presentation attribute, for every property. In a style sheet, only for the properties that SVG defines (`stroke-width`, `stroke-dasharray`, `stroke-dashoffset`, `baseline-shift`, `kerning`, `x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`); `font-size`, `letter-spacing`, `word-spacing`, `width`, and `height` need a unit there. A `style` attribute takes the number for these five properties too. `transform-origin` needs a unit in a style sheet and in a `style` attribute. Zero needs no unit anywhere. A value that `var()` substitutes is read as in a style sheet.
+- **Reason**: the Chromium oracle draws exactly this (probes of the presentation attribute, the `style` attribute, and a style sheet for each property; `height` was not probed and is taken as `width`). For style sheets the specification says the same: SVG 1.1 makes the unit optional only for its own properties ("For properties defined in CSS2, a length unit identifier must be provided"; quoted from memory), and SVG 2 adds `<number>` to the grammar of the three stroke properties. For `style` attributes the specification says otherwise: CSS Style Attributes gives the attribute the grammar of a declaration block, so the number is invalid there. This entry does not follow the order of D1 for `style` attributes: the renderer took the number there before the review, Chromium draws it, and a declaration such as `style="font-size:12"` would stop applying (inference: documents with such declarations exist; none was counted).
+- **Alternative**: need the unit in `style` attributes as well, as the specification says (the fix package built this first; it rejects declarations that loaded before and differs from Chromium); keep taking the number everywhere (the state before the review, which differs from Chromium and from the specification in style sheets).
+- **Where**: `src/ImageSharp.Drawing/Svg/Css/SvgPropertyParser.cs` (`TryParsePresentationAttribute`, `InStyleAttribute`, `IsUnitlessInCss`, the `font-size` and `transform-origin` cases), `SvgPropertyParser.Text.cs` (spacing), `SvgPropertyParser.Geometry.cs` (`width`, `height`), `Parsing/SvgReader.cs`; tests `SvgStylePropertyTests.UnitlessLengths_NeedAUnitInAStyleSheet_ForPropertiesThatCssDefines`, `SvgPropertyParserTests.TryParsePresentationAttribute_ReadsTransformOriginWithoutUnits`.
+- **To revisit**: the `style` attribute rule against D1; a number that `var()` substitutes in a `style` attribute (not probed in Chromium); the `font` shorthand, which this change does not touch; the SVG 1.1 sentence, which was quoted from memory.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
 ## Part B: Decisions the User Made
 
 Only text that the user typed counts. The words are quoted where they are recorded.

@@ -98,7 +98,7 @@ internal sealed partial class SvgResolver : IDisposable
         // rem in the font size of the root refers to the initial font size; the other root lengths refer to the root
         // font size. Viewport units refer to the intrinsic size, which the root size defines, so the root itself uses
         // the default size.
-        SvgStyleContext styleContext = new(tree.CalcTable, options);
+        SvgStyleContext styleContext = new(tree.CalcTable, options, tree);
         this.rootStyle = SvgComputedStyle.ComputeRoot(in tree.GetStyle(0), in this.initialStyle, SvgUnitBasis.ForRoot(options.Dpi, styleContext));
 
         SvgUnitBasis rootUnits = new(options.Dpi, this.rootStyle.FontSize, SvgUnitBasis.DefaultViewportSize, styleContext);
@@ -173,10 +173,11 @@ internal sealed partial class SvgResolver : IDisposable
     }
 
     /// <summary>
-    /// Resolves the root element and its content, then builds the document.
+    /// Resolves the root element and its content, then builds the document. <see cref="Resolve"/> calls it once per
+    /// resolver; tests call it to read the state of the resolve afterwards.
     /// </summary>
     /// <returns>The document.</returns>
-    private SvgDocument ResolveDocument()
+    internal SvgDocument ResolveDocument()
     {
         SvgComputedStyle style = this.rootStyle;
         ref readonly SvgViewportAttributes root = ref this.tree.GetViewport(0);
@@ -388,7 +389,9 @@ internal sealed partial class SvgResolver : IDisposable
 
         // The transform maps the user space of the element into the user space of its parent. With row vectors the
         // element transform comes first.
-        Matrix3x2 transform = this.TryGetLocalTransform(index, in style, parent.Viewport, out Matrix3x2 local) ? local * parent.Transform : parent.Transform;
+        Matrix3x2 transform = this.TryGetLocalTransform(index, in style, parent.Viewport, depth, styleKey, useWidth, useHeight, out Matrix3x2 local)
+            ? local * parent.Transform
+            : parent.Transform;
         SvgResolveContext context = new(in style, transform, parent.Viewport, depth, styleKey);
 
         // Clipping, masking, blending, and isolation wrap the content of the element. A composite that takes over the
@@ -720,7 +723,7 @@ internal sealed partial class SvgResolver : IDisposable
     {
         if (NeedsStyledTransform(style.Geometry))
         {
-            return this.TryGetStyledLocalTransform(index, in style, referenceBox, null, out transform);
+            return this.TryGetStyledLocalTransform(index, in style, referenceBox, null, 0, 0, default, default, out transform);
         }
 
         if (!this.tree.TryGetTransform(index, out transform))
@@ -746,10 +749,48 @@ internal sealed partial class SvgResolver : IDisposable
     /// <param name="referenceBox">The size of the reference box for percentages of the origin.</param>
     /// <param name="objectBox">The object bounding box of the element in its user space.</param>
     /// <param name="transform">When this method returns <see langword="true"/>, contains the transform.</param>
+    /// <param name="useWidth">The <c>width</c> of the <c>use</c> element that references a viewport element, which sized <paramref name="objectBox"/>.</param>
+    /// <param name="useHeight">The <c>height</c> of the <c>use</c> element that references a viewport element.</param>
     /// <returns><see langword="true"/> if the element has a transform; otherwise, <see langword="false"/>.</returns>
-    private bool TryGetLocalTransform(int index, in SvgComputedStyle style, SizeF referenceBox, RectangleF objectBox, out Matrix3x2 transform)
+    private bool TryGetLocalTransform(
+        int index,
+        in SvgComputedStyle style,
+        SizeF referenceBox,
+        RectangleF objectBox,
+        out Matrix3x2 transform,
+        SvgLength useWidth = default,
+        SvgLength useHeight = default)
         => NeedsStyledTransform(style.Geometry)
-            ? this.TryGetStyledLocalTransform(index, in style, referenceBox, objectBox, out transform)
+            ? this.TryGetStyledLocalTransform(index, in style, referenceBox, objectBox, 0, 0, useWidth, useHeight, out transform)
+            : this.TryGetLocalTransform(index, in style, referenceBox, out transform);
+
+    /// <summary>
+    /// Returns the local transform of an element in a walk, as
+    /// <see cref="TryGetLocalTransform(int, in SvgComputedStyle, SizeF, out Matrix3x2)"/> does. A <c>transform-box</c>
+    /// other than the view box asks for the box of the element with its style key and depth, so a group takes the box
+    /// that a box query of an ancestor kept for it, and a viewport element that a <c>use</c> element references takes the
+    /// size of the <c>use</c> element.
+    /// </summary>
+    /// <param name="index">The element index.</param>
+    /// <param name="style">The computed style of the element.</param>
+    /// <param name="referenceBox">The size of the reference box for percentages of the origin.</param>
+    /// <param name="depth">The depth of the element in the walk.</param>
+    /// <param name="styleKey">The key of <paramref name="style"/>, or 0.</param>
+    /// <param name="useWidth">The <c>width</c> of the referencing <c>use</c> element, or unspecified.</param>
+    /// <param name="useHeight">The <c>height</c> of the referencing <c>use</c> element, or unspecified.</param>
+    /// <param name="transform">When this method returns <see langword="true"/>, contains the transform.</param>
+    /// <returns><see langword="true"/> if the element has a transform; otherwise, <see langword="false"/>.</returns>
+    private bool TryGetLocalTransform(
+        int index,
+        in SvgComputedStyle style,
+        SizeF referenceBox,
+        int depth,
+        int styleKey,
+        SvgLength useWidth,
+        SvgLength useHeight,
+        out Matrix3x2 transform)
+        => NeedsStyledTransform(style.Geometry)
+            ? this.TryGetStyledLocalTransform(index, in style, referenceBox, null, depth, styleKey, useWidth, useHeight, out transform)
             : this.TryGetLocalTransform(index, in style, referenceBox, out transform);
 
     /// <summary>
@@ -900,7 +941,7 @@ internal sealed partial class SvgResolver : IDisposable
                 SvgUnitBasis useUnits = this.units.WithFont(context.Style.Text);
                 float x = SvgUnits.ToUser(use.X, context.Viewport.Width, context.Style.FontSize, useUnits, 0F);
                 float y = SvgUnits.ToUser(use.Y, context.Viewport.Height, context.Style.FontSize, useUnits, 0F);
-                Matrix3x2 transform = this.TryGetLocalTransform(target, in targetStyle, context.Viewport, box, out Matrix3x2 local)
+                Matrix3x2 transform = this.TryGetLocalTransform(target, in targetStyle, context.Viewport, box, out Matrix3x2 local, use.Width, use.Height)
                     ? local
                     : Matrix3x2.Identity;
 
@@ -1154,9 +1195,9 @@ internal sealed partial class SvgResolver : IDisposable
     /// with an odd number of values repeats once to make an even number, and a list whose sum is zero draws a solid
     /// stroke, as SVG defines. The parser has already rejected negative values.
     /// </remarks>
-    /// <param name="dashArray">The computed dash array.</param>
+    /// <param name="dashArray">The computed dash array, whose <c>em</c>, <c>ex</c>, and <c>ch</c> lengths are already pixels.</param>
     /// <param name="width">The stroke width in user units.</param>
-    /// <param name="fontSize">The computed font size, for <c>em</c> and <c>ex</c>.</param>
+    /// <param name="fontSize">The computed font size, for the font-relative terms of a math function with a percentage, which keeps its expression.</param>
     /// <param name="viewport">The viewport size, for percentages.</param>
     /// <param name="scale">The factor of <c>pathLength</c>, or 1.</param>
     /// <returns>The pattern, or <see langword="null"/> for a solid stroke.</returns>
@@ -1204,7 +1245,8 @@ internal sealed partial class SvgResolver : IDisposable
 
     /// <summary>
     /// Returns the geometry of a shape in its user space, building it once per element and sharing it across every
-    /// <c>use</c> instance with the same viewport and font size.
+    /// <c>use</c> instance with the same viewport and font size. A shape whose attributes use <c>ch</c> or a math function
+    /// (<see cref="SvgElement.HasFontGeometry"/>) is built for each instance, because <c>ch</c> refers to its font.
     /// </summary>
     /// <param name="index">The element index.</param>
     /// <param name="kind">The element kind.</param>
@@ -1247,11 +1289,12 @@ internal sealed partial class SvgResolver : IDisposable
         // differ per instance, so such a shape is cached only for the style it was built from: the key of the style cache
         // names one style value, and the box queries and the walk of one element see the same value (SvgStyleCache).
         // The cache records that key, so without a cache such a shape is not kept: a later instance without styled
-        // geometry would take it.
+        // geometry would take it. ch in an attribute refers to the font of the instance, which the key does not name, so
+        // such a shape is built for each instance; a computed geometry value is already in pixels and named by its key.
         Vector3 key = new(context.Viewport.Width, context.Viewport.Height, context.Style.FontSize);
         bool styled = HasStyledGeometry(context.Style.Geometry);
         int styleKey = styled ? context.StyleKey : 0;
-        bool keeps = !styled || (styleKey != 0 && this.styles is not null);
+        bool keeps = styled ? styleKey != 0 && this.styles is not null : !this.tree[index].HasFontGeometry;
         IPath? cached = this.shapes[index];
         if (keeps
             && cached is not null

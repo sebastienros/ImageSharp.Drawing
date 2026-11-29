@@ -667,7 +667,18 @@ internal sealed partial class SvgResolver
                 SvgUnitBasis useUnits = this.units.WithFont(style.Text);
                 float x = SvgUnits.ToUser(use.X, context.Viewport.Width, style.FontSize, useUnits, 0F);
                 float y = SvgUnits.ToUser(use.Y, context.Viewport.Height, style.FontSize, useUnits, 0F);
-                Matrix3x2 transform = this.TryGetLocalTransform(target, in targetStyle, context.Viewport, out Matrix3x2 local) ? local : Matrix3x2.Identity;
+
+                // A viewport target takes the size of the use element for its transform-box, as in the walk.
+                bool transformed = this.TryGetLocalTransform(
+                    target,
+                    in targetStyle,
+                    context.Viewport,
+                    targetDepth,
+                    0,
+                    use.Width,
+                    use.Height,
+                    out Matrix3x2 local);
+                Matrix3x2 transform = transformed ? local : Matrix3x2.Identity;
                 bounds = TransformBounds(box, transform * Matrix3x2.CreateTranslation(x, y));
                 return true;
             }
@@ -714,7 +725,10 @@ internal sealed partial class SvgResolver
                 continue;
             }
 
-            Matrix3x2 transform = this.TryGetLocalTransform(child, in style, viewport, out Matrix3x2 local) ? local * contentTransform : contentTransform;
+            // The object bounding box of a child with transform-box: fill-box comes from the kept box of the group.
+            Matrix3x2 transform = this.TryGetLocalTransform(child, in style, viewport, depth, styleKey, default, default, out Matrix3x2 local)
+                ? local * contentTransform
+                : contentTransform;
             box = TransformBounds(box, transform);
             bounds = found ? RectangleF.Union(bounds, box) : box;
             found = true;

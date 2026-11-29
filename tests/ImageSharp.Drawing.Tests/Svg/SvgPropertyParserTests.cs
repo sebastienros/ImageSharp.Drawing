@@ -444,7 +444,6 @@ public class SvgPropertyParserTests
     [InlineData("bottom right", 100F, (int)SvgLengthUnit.Percent, 100F, (int)SvgLengthUnit.Percent)]
     [InlineData("center bottom", 50F, (int)SvgLengthUnit.Percent, 100F, (int)SvgLengthUnit.Percent)]
     [InlineData("top center", 50F, (int)SvgLengthUnit.Percent, 0F, (int)SvgLengthUnit.Percent)]
-    [InlineData("0.5 0.5", 0.5F, (int)SvgLengthUnit.Number, 0.5F, (int)SvgLengthUnit.Number)]
     [InlineData("10px 20px 30px", 10F, (int)SvgLengthUnit.Px, 20F, (int)SvgLengthUnit.Px)]
     [InlineData(" RIGHT  Top ", 100F, (int)SvgLengthUnit.Percent, 0F, (int)SvgLengthUnit.Percent)]
     public void TryParse_ReadsTransformOrigin(string input, float x, int xUnit, float y, int yUnit)
@@ -466,11 +465,28 @@ public class SvgPropertyParserTests
     [InlineData("1px 2px 3px 4px")]
     [InlineData("10px, 20px")]
     [InlineData("middle")]
+    [InlineData("0.5 0.5")]
+    [InlineData("10px 5")]
     public void TryParse_RejectsInvalidTransformOrigin(string input)
     {
         SvgSpecifiedStyle style = default;
 
         Assert.False(this.parser.TryParse(SvgPropertyId.TransformOrigin, input, ref style));
+    }
+
+    // A number without a unit is a length in user units in the presentation attribute only, as in Chromium.
+    [Fact]
+    public void TryParsePresentationAttribute_ReadsTransformOriginWithoutUnits()
+    {
+        SvgSpecifiedStyle style = default;
+
+        Assert.True(this.parser.TryParsePresentationAttribute(SvgPropertyId.TransformOrigin, "0.5 0.5", ref style));
+        Assert.Equal(new SvgLength(0.5F, SvgLengthUnit.Number), style.Extended!.Geometry!.TransformOriginX);
+        Assert.Equal(new SvgLength(0.5F, SvgLengthUnit.Number), style.Extended.Geometry!.TransformOriginY);
+
+        // The mode ends with the attribute.
+        SvgSpecifiedStyle declared = default;
+        Assert.False(this.parser.TryParse(SvgPropertyId.TransformOrigin, "0.5 0.5", ref declared));
     }
 
     [Fact]

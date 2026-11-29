@@ -868,7 +868,10 @@ internal sealed class SvgReader
                                 element.ClassCount = this.AddClassNames(value);
                                 break;
                             case SvgAttributeId.Style:
+                                // A style attribute takes some lengths without a unit (SvgPropertyParser.IsUnitlessInCss).
+                                this.properties.InStyleAttribute = true;
                                 SvgCssParser.ParseDeclarations(value, this.properties, ref inline, ref inlineImportant);
+                                this.properties.InStyleAttribute = false;
                                 break;
                             case SvgAttributeId.Transform:
                                 if (SvgTransformParser.TryParse(value, out Matrix3x2 transform))
@@ -918,7 +921,7 @@ internal sealed class SvgReader
                     }
                     else if (SvgNames.PresentationAttributes.TryGetValue(name, out SvgPropertyId property))
                     {
-                        _ = this.properties.TryParse(property, xml.Value, ref presentation);
+                        _ = this.properties.TryParsePresentationAttribute(property, xml.Value, ref presentation);
                     }
                     else if (ReferenceEquals(name, SvgNames.TextDecoration))
                     {
@@ -959,6 +962,9 @@ internal sealed class SvgReader
         {
             _ = this.properties.TryParse(SvgPropertyId.WhiteSpace, xmlSpace == "preserve" ? "pre" : "nowrap", ref presentation);
         }
+
+        // ch in a geometry attribute of a basic shape refers to the font of each instance (SvgResolver.GetShape).
+        element.HasFontGeometry = this.tables.HasFontGeometry(kind, element.DataIndex);
 
         // xml:lang wins over lang when both are present, as Chromium matches :lang().
         string? language = xmlLang ?? lang;
@@ -1417,6 +1423,36 @@ internal sealed class SvgReader
             }
 
             this.Conditions[index] = conditions;
+        }
+
+        /// <summary>
+        /// Returns whether a geometry attribute of a <c>rect</c>, <c>circle</c>, <c>ellipse</c>, or <c>line</c> uses
+        /// <c>ch</c> or a math function, which can contain <c>ch</c>; see <see cref="SvgElement.HasFontGeometry"/>.
+        /// </summary>
+        /// <param name="kind">The element kind.</param>
+        /// <param name="dataIndex">The index of the attribute record.</param>
+        /// <returns><see langword="true"/> if the geometry can depend on the font; otherwise, <see langword="false"/>.</returns>
+        public bool HasFontGeometry(SvgElementKind kind, int dataIndex)
+        {
+            switch (kind)
+            {
+                case SvgElementKind.Rect:
+                    SvgRectAttributes rect = this.Rects[dataIndex];
+                    return UsesFont(rect.X) || UsesFont(rect.Y) || UsesFont(rect.Width) || UsesFont(rect.Height)
+                        || UsesFont(rect.Rx) || UsesFont(rect.Ry);
+                case SvgElementKind.Circle:
+                case SvgElementKind.Ellipse:
+                    SvgCircleAttributes circle = this.Circles[dataIndex];
+                    return UsesFont(circle.Cx) || UsesFont(circle.Cy) || UsesFont(circle.R) || UsesFont(circle.Rx) || UsesFont(circle.Ry);
+                case SvgElementKind.Line:
+                    SvgLineAttributes line = this.Lines[dataIndex];
+                    return UsesFont(line.X1) || UsesFont(line.Y1) || UsesFont(line.X2) || UsesFont(line.Y2);
+                default:
+                    return false;
+            }
+
+            // em and ex refer to the font size, which the shape cache compares; ch refers to the font itself.
+            static bool UsesFont(SvgLength value) => value.Unit is SvgLengthUnit.Ch or SvgLengthUnit.Calc;
         }
 
         /// <summary>

@@ -103,7 +103,9 @@ internal partial struct SvgComputedStyle
     public float StrokeMiterLimit { readonly get; set; }
 
     /// <summary>
-    /// Gets or sets <c>stroke-dasharray</c>, as a range in the dash length table of the element tree.
+    /// Gets or sets <c>stroke-dasharray</c>, as a range in the dash length table of the element tree, or of the style
+    /// context for a negative start. Font-relative lengths are pixels, computed at the element that declares the list;
+    /// percentages stay percentages.
     /// </summary>
     public SvgDashArray StrokeDashArray { readonly get; set; }
 
@@ -464,7 +466,10 @@ internal partial struct SvgComputedStyle
                     style.StrokeMiterLimit = specified.StrokeMiterLimit;
                     break;
                 case SvgPropertyId.StrokeDashArray:
-                    style.StrokeDashArray = specified.StrokeDashArray;
+                    // em, ex, and ch refer to the font of this element, also for the shapes that inherit the list.
+                    style.StrokeDashArray = specified.StrokeDashArray.IsFontRelative && units.Context is SvgStyleContext context
+                        ? context.ToComputedDashArray(specified.StrokeDashArray, style.FontSize, units)
+                        : specified.StrokeDashArray;
                     break;
                 case SvgPropertyId.StrokeDashOffset:
                     style.StrokeDashOffset = ToComputedLength(specified.StrokeDashOffset, style.FontSize, units);

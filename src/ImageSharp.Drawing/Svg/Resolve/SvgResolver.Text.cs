@@ -65,7 +65,10 @@ internal sealed partial class SvgResolver
     /// <summary>
     /// Returns the layout of a <c>text</c> element in a context, laying it out on first use. A layout depends on the
     /// computed style of the element, which content that <c>use</c> references inherits from the <c>use</c> element, so
-    /// the cached layout of an element is reused when the style and the viewport are equal.
+    /// the cached layout of an element is reused when the style has equal values
+    /// (<see cref="SvgComputedStyle.ValueEquals(in SvgComputedStyle)"/>) and the viewport is equal. The box queries of a
+    /// clipped or masked ancestor and the draw compute the style separately, and so do instances that inherit equal
+    /// values; each of them takes the same layout.
     /// </summary>
     /// <param name="element">The index of the <c>text</c> element.</param>
     /// <param name="style">The computed style of the element.</param>
@@ -76,12 +79,13 @@ internal sealed partial class SvgResolver
         SvgTextResolveState state = this.TextState;
         if (state.Layouts.TryGetValue(element, out (SvgComputedStyle Style, SizeF Viewport, SvgTextLayout Layout) cached)
             && cached.Viewport == viewport
-            && cached.Style.Equals(style))
+            && cached.Style.ValueEquals(in style))
         {
             return cached.Layout;
         }
 
         SvgTextLayout layout = SvgTextLayout.Create(this, element, in style, viewport, state.FontMatcher);
+        state.LayoutCount++;
         state.Layouts[element] = (style, viewport, layout);
         return layout;
     }
