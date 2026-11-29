@@ -120,14 +120,17 @@ public class SvgCssHostileDocumentTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SubstitutionMathFunctions_EndAtTheSameExpression_WhenStylesAreComputedAgain(bool over)
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    public void SubstitutionMathFunctions_EndAtTheSameExpression_WhenStylesAreComputedAgain(int depth, bool over)
     {
         // Each substituted width is a math function that mixes units and takes a place in the table of the resolve;
-        // the styles of the clipped rectangles are computed three times. The document fills the table exactly, or needs
-        // one place more, so the width of the last rectangle is valid, or invalid at computed-value time (no rectangle).
-        SvgDocument document = SvgDocument.Parse(CalcTableDocument(over, out int rectangles));
+        // the styles of the clipped rectangles are computed 2 * depth + 1 times. The document fills the table exactly, or
+        // needs one place more, so the width of the last rectangle is valid, or invalid at computed-value time (no
+        // rectangle).
+        SvgDocument document = SvgDocument.Parse(CalcTableDocument(depth, over, out int rectangles));
         int drawn = 0;
         foreach (SvgRenderNode node in document.Nodes)
         {
@@ -193,14 +196,16 @@ public class SvgCssHostileDocumentTests
     /// resolve takes, or one more when <paramref name="over"/> is set. The last of them is the width of the last
     /// rectangle.
     /// </summary>
+    /// <param name="depth">The number of clipped groups around each counted rectangle.</param>
     /// <param name="over">Whether the document needs one place more than the table has.</param>
     /// <param name="rectangles">The number of rectangles.</param>
     /// <returns>The document.</returns>
-    internal static string CalcTableDocument(bool over, out int rectangles)
+    internal static string CalcTableDocument(int depth, bool over, out int rectangles)
     {
         const int places = 65_536;
-        const int nested = places / 3;
-        int plain = places - (nested * 3) + (over ? 1 : 0);
+        int computations = (2 * depth) + 1;
+        int nested = places / computations;
+        int plain = places - (nested * computations) + (over ? 1 : 0);
         const string rectangle = "<rect height=\"1\" style=\"width: calc(var(--a) + 1px)\"/>";
         StringBuilder builder = new(SvgOpen);
         builder.Append("<style>svg { --a: 1em }</style>");
@@ -211,7 +216,16 @@ public class SvgCssHostileDocumentTests
 
         for (int i = 0; i < nested; i++)
         {
-            builder.Append("<g style=\"clip-path: inset(0)\">").Append(rectangle).Append("</g>");
+            for (int level = 0; level < depth; level++)
+            {
+                builder.Append("<g style=\"clip-path: inset(0)\">");
+            }
+
+            builder.Append(rectangle);
+            for (int level = 0; level < depth; level++)
+            {
+                builder.Append("</g>");
+            }
         }
 
         rectangles = plain + nested;

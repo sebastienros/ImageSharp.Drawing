@@ -56,8 +56,12 @@ internal sealed partial class SvgResolver : IDisposable
     private readonly SvgPaintCache paints;
 
     // The styles that box queries compute for the descendants of an element, which the other queries and the walk take
-    // again; it lives for one resolve, and only documents with custom properties or var() have one (see SvgStyleCache).
-    private readonly SvgStyleCache? styles;
+    // again; it lives for one resolve. A document with custom properties or var() has one from the start; any other
+    // document gets one when a box query first keeps a style (see SvgStyleCache and ComputeStyle).
+    private SvgStyleCache? styles;
+
+    // The last key given to a computed style (SvgStyleCache.NewKey); every document gives keys, with or without a cache.
+    private int lastStyleKey;
 
     // The node list and the transform table live for one load and grow to sizes that are not known in advance (a
     // nested SVG image or a text run adds thousands of entries), so their storage is pooled and returns to the pool
@@ -101,7 +105,7 @@ internal sealed partial class SvgResolver : IDisposable
         this.intrinsicSize = this.ComputeIntrinsicSize(rootUnits, out this.rootViewBox, out this.viewBoxDisablesRendering);
         this.units = new SvgUnitBasis(options.Dpi, this.rootStyle.FontSize, this.intrinsicSize, styleContext);
         this.paints = new SvgPaintCache(tree, this.units, in this.initialStyle);
-        this.styles = SvgStyleCache.IsUsedFor(tree) ? new SvgStyleCache(tree, this.units) : null;
+        this.styles = SvgStyleCache.IsUsedFor(tree) ? new SvgStyleCache(tree, this.units, true) : null;
         this.shapes = new IPath?[tree.Count];
         this.shapeContexts = new Vector3[tree.Count];
     }
@@ -194,7 +198,8 @@ internal sealed partial class SvgResolver : IDisposable
         if (renders)
         {
             this.instanceCount = 1;
-            SvgResolveContext context = new(in style, this.GetRootTransform(in style, mappedBox), mappedBox.Size, 1, this.styles?.NewKey() ?? 0);
+            int styleKey = SvgStyleCache.NewKey(ref this.lastStyleKey);
+            SvgResolveContext context = new(in style, this.GetRootTransform(in style, mappedBox), mappedBox.Size, 1, styleKey);
             if (this.TryBeginComposite(0, in style, ref context, out SvgCompositeScope composite))
             {
                 SvgFilterScope filter = default;
@@ -272,8 +277,14 @@ internal sealed partial class SvgResolver : IDisposable
     }
 
     /// <summary>
-    /// Computes the style of an element, through the style cache when the document has one.
+    /// Computes the style of an element and gives it a key, through the style cache when the document has one.
     /// </summary>
+    /// <remarks>
+    /// The first box query that can keep a style (one whose parent style has a key) creates the cache, so a document
+    /// without box queries of children allocates nothing for it. Before that, nothing was kept, so a lookup could not
+    /// have found anything either. Such a cache keeps only the keys: in a document without custom properties a
+    /// computation is cheap, and a kept style would cost a few hundred bytes per descendant of every clipped group.
+    /// </remarks>
     /// <param name="element">The element index.</param>
     /// <param name="parent">The computed style of the parent.</param>
     /// <param name="parentKey">The key of <paramref name="parent"/> in the style cache, or 0.</param>
@@ -283,12 +294,17 @@ internal sealed partial class SvgResolver : IDisposable
     /// <returns>The computed style.</returns>
     private SvgComputedStyle ComputeStyle(int element, in SvgComputedStyle parent, int parentKey, SvgElementKind kind, bool keep, out int key)
     {
-        if (this.styles is SvgStyleCache styles)
+        if (keep && parentKey != 0)
         {
-            return styles.Compute(element, in parent, parentKey, in this.initialStyle, kind, keep, out key);
+            this.styles ??= new SvgStyleCache(this.tree, this.units, false);
         }
 
-        key = 0;
+        if (this.styles is SvgStyleCache styles)
+        {
+            return styles.Compute(element, in parent, parentKey, in this.initialStyle, kind, keep, ref this.lastStyleKey, out key);
+        }
+
+        key = SvgStyleCache.NewKey(ref this.lastStyleKey);
         return SvgComputedStyle.Compute(in this.tree.GetStyle(element), in parent, in this.initialStyle, this.units, kind);
     }
 
@@ -787,7 +803,7 @@ internal sealed partial class SvgResolver : IDisposable
 
             case SvgElementKind.G:
             case SvgElementKind.A:
-                return this.TryGetChildrenBoundingBox(element, in context, Matrix3x2.Identity, context.Viewport, out bounds);
+                return this.TryGetGroupBoundingBox(element, in context, false, out bounds);
 
             case SvgElementKind.Switch:
                 return this.TryGetSwitchBoundingBox(element, in context, out bounds);
@@ -856,6 +872,49 @@ internal sealed partial class SvgResolver : IDisposable
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// Returns the object bounding box or the stroke box of a <c>g</c> or <c>a</c> element: the union of the boxes of
+    /// its children. A group whose style has a key takes the box that the style cache kept for the same key, viewport,
+    /// and depth, and keeps the box it computes.
+    /// </summary>
+    /// <remarks>
+    /// Each clipped or masked group asks for the box of its own children, and the box of a group computes the boxes of
+    /// all its descendants. Without the kept boxes, the box queries of groups nested to depth N around M shapes visit N
+    /// times M descendants; with them, the query of each group visits its children once, and the queries of the groups
+    /// below take the boxes that the first query computed for them.
+    /// </remarks>
+    /// <param name="element">The element index of the group.</param>
+    /// <param name="context">The context of the group.</param>
+    /// <param name="stroke"><see langword="true"/> for the stroke box; <see langword="false"/> for the object bounding box.</param>
+    /// <param name="bounds">When this method returns <see langword="true"/>, contains the box in the user space of the group.</param>
+    /// <returns><see langword="true"/> if the group has a box; otherwise, <see langword="false"/>.</returns>
+    private bool TryGetGroupBoundingBox(int element, in SvgResolveContext context, bool stroke, out RectangleF bounds)
+    {
+        int key = context.StyleKey;
+        if (key != 0
+            && this.styles is SvgStyleCache styles
+            && styles.TryGetGroupBox(stroke, element, key, context.Viewport, context.Depth, out bounds, out bool known))
+        {
+            return known;
+        }
+
+        // The state of the substitution before the descendants compute their styles, for the charge of a later request.
+        SvgStyleContext styleContext = this.units.Context!;
+        long remaining = styleContext.Budget.Remaining;
+        int calcFirst = styleContext.SubstitutionCalcCount;
+        bool found = stroke
+            ? this.TryGetChildrenStrokeBoundingBox(element, in context, Matrix3x2.Identity, context.Viewport, out bounds)
+            : this.TryGetChildrenBoundingBox(element, in context, Matrix3x2.Identity, context.Viewport, out bounds);
+
+        // The children walk creates the style cache when it keeps the first style, so a group with children has one now.
+        if (key != 0)
+        {
+            this.styles?.SetGroupBox(stroke, element, key, context.Viewport, context.Depth, bounds, found, remaining, calcFirst);
+        }
+
+        return found;
     }
 
     /// <summary>
@@ -1147,11 +1206,14 @@ internal sealed partial class SvgResolver : IDisposable
         // keyed by both. Instances in the same viewport, which is the usual case, share one path. Geometry from CSS can
         // differ per instance, so such a shape is cached only for the style it was built from: the key of the style cache
         // names one style value, and the box queries and the walk of one element see the same value (SvgStyleCache).
+        // The cache records that key, so without a cache such a shape is not kept: a later instance without styled
+        // geometry would take it.
         Vector3 key = new(context.Viewport.Width, context.Viewport.Height, context.Style.FontSize);
         bool styled = HasStyledGeometry(context.Style.Geometry);
         int styleKey = styled ? context.StyleKey : 0;
+        bool keeps = !styled || (styleKey != 0 && this.styles is not null);
         IPath? cached = this.shapes[index];
-        if ((!styled || styleKey != 0)
+        if (keeps
             && cached is not null
             && this.shapeContexts[index] == key
             && (this.styles?.GetShapeKey(index) ?? 0) == styleKey)
@@ -1166,12 +1228,10 @@ internal sealed partial class SvgResolver : IDisposable
             _ => this.CreateLine(index, in context),
         };
 
-        if (shape is not null && (!styled || styleKey != 0))
+        if (shape is not null && keeps)
         {
             this.shapes[index] = shape;
             this.shapeContexts[index] = key;
-
-            // Only documents with custom properties have a style cache and give styles keys.
             this.styles?.SetShapeKey(index, styleKey);
         }
 

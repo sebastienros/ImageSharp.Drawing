@@ -219,7 +219,7 @@ public class SvgCssVariableTests
         Assert.Equal(DescribeNodes(SvgDocument.Parse(SvgOpen + literals + "</svg>")), DescribeNodes(SvgDocument.Parse(SvgOpen + variables + "</svg>")));
     }
 
-    private static List<string> DescribeNodes(SvgDocument document)
+    internal static List<string> DescribeNodes(SvgDocument document)
     {
         static string Box(RectangleF box, System.Numerics.Matrix3x2 transform)
         {

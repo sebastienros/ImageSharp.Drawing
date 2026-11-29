@@ -272,6 +272,63 @@ public class SvgResolverTests
         Assert.Equal(200, resolver.MaxPatternTilePixels);
     }
 
+    // The box queries of clip shapes compute the styles of the descendants before the walk does, and the resolve keeps
+    // the styles, the paths, the stroke boxes, and the boxes of groups for the later queries and the walk, also in a
+    // document without custom properties. The draws must be those of the same document without the clips, which asks for
+    // no box of children and so keeps nothing: in nested clips, in a layer, in a nested viewport, and in use instances
+    // that inherit different values into the same elements. The clips are the stroke boxes of SVG 2 inset by the CSS
+    // value: a rectangle with a stroke of width w and miter joins adds w / 2 on each side.
+    [Fact]
+    public void BoxQueriesOfClipShapes_WithoutCustomProperties_ResolveAsTheDocumentWithoutClips()
+    {
+        const string clipped = """
+            <style>.box { width: 20px; height: 10px }</style>
+            <g style="clip-path: inset(1px)" fill="green" stroke="navy" stroke-width="2">
+              <rect x="10" y="10" width="20" height="10"/>
+              <g style="clip-path: inset(1px) stroke-box; opacity: 0.5"><rect class="box" x="40" y="10"/><circle cx="50" cy="15" r="3"/></g>
+              <svg x="70" width="40" height="40" style="clip-path: inset(2px)"><rect width="50%" height="25%" stroke-width="10%"/></svg>
+            </g>
+            <defs><g id="u" style="clip-path: inset(1px)"><rect width="20" height="10"/><g style="clip-path: inset(1px)"><rect class="box" y="15"/></g></g></defs>
+            <use href="#u" x="10" y="60" fill="red" stroke="black" stroke-width="2"/>
+            <use href="#u" x="50" y="60" fill="blue" stroke="black" stroke-width="4"/>
+            """;
+
+        const string unclipped = """
+            <style>.box { width: 20px; height: 10px }</style>
+            <g fill="green" stroke="navy" stroke-width="2">
+              <rect x="10" y="10" width="20" height="10"/>
+              <g style="opacity: 0.5"><rect class="box" x="40" y="10"/><circle cx="50" cy="15" r="3"/></g>
+              <svg x="70" width="40" height="40"><rect width="50%" height="25%" stroke-width="10%"/></svg>
+            </g>
+            <defs><g id="u"><rect width="20" height="10"/><g><rect class="box" y="15"/></g></g></defs>
+            <use href="#u" x="10" y="60" fill="red" stroke="black" stroke-width="2"/>
+            <use href="#u" x="50" y="60" fill="blue" stroke="black" stroke-width="4"/>
+            """;
+
+        // The outer group: its rectangle [9, 9, 22, 12], the inner group [39, 9, 22, 12], and the nested viewport at
+        // x = 70, whose rectangle is 20 by 10 with a stroke of 10% of 40; the inner group: its box rectangle (the circle
+        // lies inside it); the nested viewport: its own stroke box, then its viewport. Each use instance: the group, from
+        // its two rectangles with the stroke width of the instance, then the inner group.
+        string[] clips =
+        [
+            "clip 10 -1 81 21",
+            "clip 40 10 20 10",
+            "clip 70 0 20 10",
+            "clip 70 0 40 40",
+            "clip 10 60 20 25",
+            "clip 10 75 20 10",
+            "clip 49 59 22 27",
+            "clip 49 74 22 12",
+        ];
+
+        List<string> nodes = SvgCssVariableTests.DescribeNodes(SvgDocument.Parse(SvgOpen + clipped + "</svg>"));
+        List<string> expected = SvgCssVariableTests.DescribeNodes(SvgDocument.Parse(SvgOpen + unclipped + "</svg>"));
+        static bool IsClip(string node) => node.StartsWith("clip ", StringComparison.Ordinal) || node == nameof(SvgRenderNodeKind.EndClip);
+
+        Assert.Equal(expected.Where(node => !IsClip(node)), nodes.Where(node => !IsClip(node)));
+        Assert.Equal(clips, nodes.Where(node => node.StartsWith("clip ", StringComparison.Ordinal)));
+    }
+
     private static void AssertBox(string content, string id, RectangleF expected)
     {
         SvgElementTree tree = Read(content);
