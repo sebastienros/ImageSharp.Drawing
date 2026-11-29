@@ -531,6 +531,87 @@ public class SvgPaintContentTests
     }
 
     /// <summary>
+    /// A directory link on the way to a file is followed as a file link is: the reference loads only when the file that
+    /// it reaches is inside the directory that the base directory reaches.
+    /// </summary>
+    [Fact]
+    public void DrawSvg_ImageThroughADirectoryLinkLeavingBaseIsRefused()
+    {
+        using TemporaryDirectory directory = new();
+        string baseDirectory = IOPath.Combine(directory.Path, "base");
+        string outsideDirectory = IOPath.Combine(directory.Path, "outside");
+        Directory.CreateDirectory(IOPath.Combine(baseDirectory, "sub"));
+        Directory.CreateDirectory(IOPath.Combine(outsideDirectory, "deep"));
+        byte[] png = CreatePng(Color.Blue);
+        File.WriteAllBytes(IOPath.Combine(baseDirectory, "sub", "inside.png"), png);
+        File.WriteAllBytes(IOPath.Combine(outsideDirectory, "secret.png"), png);
+
+        string alias = IOPath.Combine(directory.Path, "alias");
+        try
+        {
+            // Links that leave the base directory: by an absolute target, by a relative target, and through another link.
+            Directory.CreateSymbolicLink(IOPath.Combine(baseDirectory, "out"), outsideDirectory);
+            Directory.CreateSymbolicLink(IOPath.Combine(baseDirectory, "relative"), IOPath.Combine("..", "outside"));
+            Directory.CreateSymbolicLink(IOPath.Combine(baseDirectory, "chain"), IOPath.Combine(baseDirectory, "out"));
+
+            // Links that stay inside: to a subdirectory, and from the subdirectory back to the base directory.
+            Directory.CreateSymbolicLink(IOPath.Combine(baseDirectory, "in"), IOPath.Combine(baseDirectory, "sub"));
+            Directory.CreateSymbolicLink(IOPath.Combine(baseDirectory, "sub", "back"), "..");
+
+            // A file link whose target goes through a directory link and then up. The parent of "far" as written is the
+            // base directory, where no secret.png exists; the parent of the directory that "far" reaches is outside.
+            Directory.CreateSymbolicLink(IOPath.Combine(baseDirectory, "far"), IOPath.Combine(outsideDirectory, "deep"));
+            File.CreateSymbolicLink(IOPath.Combine(baseDirectory, "tricky.png"), IOPath.Combine("far", "..", "secret.png"));
+
+            // The base directory itself reached through a link.
+            Directory.CreateSymbolicLink(alias, baseDirectory);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // Creating links needs a privilege on Windows; without it there is nothing to test.
+            return;
+        }
+
+        foreach (string root in new[] { baseDirectory, alias })
+        {
+            SvgLoadOptions options = new() { ResourceBaseDirectory = root };
+            Assert.Equal(0, RenderImageCenter("out/secret.png", options).A);
+            Assert.Equal(0, RenderImageCenter("relative/secret.png", options).A);
+            Assert.Equal(0, RenderImageCenter("chain/secret.png", options).A);
+            Assert.Equal(0, RenderImageCenter("sub/back/out/secret.png", options).A);
+            Assert.Equal(0, RenderImageCenter("tricky.png", options).A);
+
+            Assert.Equal(255, RenderImageCenter("sub/inside.png", options).A);
+            Assert.Equal(255, RenderImageCenter("in/inside.png", options).A);
+            Assert.Equal(255, RenderImageCenter("sub/back/sub/inside.png", options).A);
+            Assert.Equal(255, RenderImageCenter("sub/back/in/inside.png", options).A);
+        }
+    }
+
+    /// <summary>
+    /// A chain of links that never ends is refused and does not hang.
+    /// </summary>
+    [Fact]
+    public void DrawSvg_ImageThroughALinkLoopIsRefused()
+    {
+        using TemporaryDirectory directory = new();
+        string baseDirectory = IOPath.Combine(directory.Path, "base");
+        Directory.CreateDirectory(baseDirectory);
+        try
+        {
+            Directory.CreateSymbolicLink(IOPath.Combine(baseDirectory, "a"), IOPath.Combine(baseDirectory, "b"));
+            Directory.CreateSymbolicLink(IOPath.Combine(baseDirectory, "b"), IOPath.Combine(baseDirectory, "a"));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            return;
+        }
+
+        SvgLoadOptions options = new() { ResourceBaseDirectory = baseDirectory };
+        Assert.Equal(0, RenderImageCenter("a/inside.png", options).A);
+    }
+
+    /// <summary>
     /// An SVG file can reference itself as an image. The nested document never reads files, so the recursion stops at
     /// the first level.
     /// </summary>

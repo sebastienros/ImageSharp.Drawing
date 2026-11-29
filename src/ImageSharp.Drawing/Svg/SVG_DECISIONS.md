@@ -836,6 +836,8 @@ Only text that the user typed counts. The words are quoted where they are record
 | 28 Nov 2026 | "Document the choices you made that were pending for my answers and keep them." | This register. |
 | 28 Nov 2026 | "Start the performance investigations with the suggested improvements. Decide if they are with keeping (scene cache could be disaled with an option)." | Phase 7 (`SVG_IMPLEMENTATION_PHASE7.md`). The rule for keeping a change (its section 1) was written by the assistant under this instruction. |
 | 29 Nov 2026 | "fix both findings as follow-up packages" (after the report of R4) | Packages R5 (`opacity: inherit` under a layer) and R6 (the style cache for documents without custom properties), `SVG_IMPLEMENTATION_PHASE7.md` section 5. |
+| 29 Nov 2026 | "Do a code review and simplification. Fix all findings." | The code review of `SVG_DESIGN.md` 22.8: six passes, two fix packages, and a cleanup pass. The choices that the fixes needed are the entries D56 to D74 of Part A. |
+| 29 Nov 2026 | "fix the directory link gap" (after the security review, which reported that only a link of the file itself was checked) | A file reference follows every symbolic link and junction on its path, and loads only when the file that it reaches is inside the directory that `ResourceBaseDirectory` reaches (`SvgImageSource.GetRealPath`; test `SvgPaintContentTests.DrawSvg_ImageThroughADirectoryLinkLeavingBaseIsRefused`). Before, a directory link inside the base directory that pointed outside was followed: the code called it part of the directory that the caller chose. Not covered: a hard link to a file outside, and a link that changes between the check and the open. |
 
 ## Part C: Improvements Proposed and Not Built
 

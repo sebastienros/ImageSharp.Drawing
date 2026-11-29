@@ -21,14 +21,20 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// <item><description>A file reference opens only when a base directory is set. It is a relative path, which is
 /// percent-decoded and in which <c>\</c> counts as a separator, as in URLs. It is refused when it is absolute, names a
 /// drive or a stream (contains <c>:</c>), contains a query or a fragment, or leaves the base directory after
-/// normalization. A file that is a symbolic link is refused when its final target leaves the base
-/// directory.</description></item>
+/// normalization. Symbolic links and junctions are followed, for the file and for every directory on the way to it:
+/// the reference is refused when the file that it reaches is not inside the directory that the base directory
+/// reaches. A link that stays inside the base directory is allowed.</description></item>
 /// <item><description>Nothing here throws for a bad reference: a refused or broken reference returns
 /// <see langword="false"/>, and the image draws nothing.</description></item>
 /// </list>
 /// </remarks>
 internal static class SvgImageSource
 {
+    /// <summary>
+    /// The largest number of links that <see cref="GetRealPath"/> follows for one path, as operating systems bound it.
+    /// </summary>
+    private const int MaxLinks = 40;
+
     /// <summary>
     /// Opens the resource of an <c>href</c>.
     /// </summary>
@@ -113,10 +119,23 @@ internal static class SvgImageSource
                 return false;
             }
 
-            // A symbolic link inside the directory can point outside it. Directory links on the way are part of the
-            // directory that the caller chose and are not followed here.
-            FileSystemInfo? target = new FileInfo(full).ResolveLinkTarget(true);
-            if (target is not null && !IsInside(IOPath.GetFullPath(target.FullName), root))
+            // A link inside the directory can point outside it: the file itself, or a directory on the way to it. So the
+            // test above, on the path as written, is not enough: the path that the links lead to must be inside the
+            // directory that the base directory leads to. The base directory may be reached through links itself (the
+            // caller chose it), so both sides are resolved.
+            string? realRoot = GetRealPath(IOPath.TrimEndingDirectorySeparator(root));
+            string? realFile = GetRealPath(full);
+            if (realRoot is null || realFile is null)
+            {
+                return false;
+            }
+
+            if (!realRoot.EndsWith(IOPath.DirectorySeparatorChar))
+            {
+                realRoot += separator;
+            }
+
+            if (!IsInside(realFile, realRoot))
             {
                 return false;
             }
@@ -127,6 +146,87 @@ internal static class SvgImageSource
         catch (Exception exception) when (exception is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Returns the path that a full path leads to when every symbolic link and junction in it is followed.
+    /// </summary>
+    /// <remarks>
+    /// The path is walked one component at a time from its root. A component that is a link is replaced by the target of
+    /// the link as it is stored, and the components of the target are walked in turn, so a target that goes through
+    /// further links, or up with <c>..</c>, is followed as the file system follows it: <c>..</c> takes the parent of the
+    /// resolved directory, not of the path as written. A component that does not exist is kept as it is.
+    /// </remarks>
+    /// <param name="fullPath">A normalized full path.</param>
+    /// <returns>The resolved path, or <see langword="null"/> when the links do not end within <see cref="MaxLinks"/> steps.</returns>
+    private static string? GetRealPath(string fullPath)
+    {
+        string real = IOPath.GetPathRoot(fullPath) ?? string.Empty;
+        Stack<string> pending = new();
+        PushComponents(pending, fullPath.AsSpan(real.Length));
+        int links = 0;
+        while (pending.TryPop(out string? component))
+        {
+            if (component == ".")
+            {
+                continue;
+            }
+
+            if (component == "..")
+            {
+                // The parent of the root is the root.
+                real = IOPath.GetDirectoryName(real) ?? real;
+                continue;
+            }
+
+            string candidate = IOPath.Combine(real, component);
+            FileSystemInfo info = Directory.Exists(candidate) ? new DirectoryInfo(candidate) : new FileInfo(candidate);
+            string? target = info.LinkTarget;
+            if (target is null)
+            {
+                real = candidate;
+                continue;
+            }
+
+            if (++links > MaxLinks)
+            {
+                return null;
+            }
+
+            // A relative target continues from the directory of the link, which is resolved already; an absolute one
+            // starts again at its own root.
+            if (IOPath.IsPathRooted(target))
+            {
+                real = IOPath.GetPathRoot(target) ?? string.Empty;
+                target = target[real.Length..];
+            }
+
+            PushComponents(pending, target);
+        }
+
+        return real;
+    }
+
+    /// <summary>
+    /// Pushes the components of a relative path on a stack, so that the first component is popped first.
+    /// </summary>
+    /// <param name="pending">The stack.</param>
+    /// <param name="path">The path.</param>
+    private static void PushComponents(Stack<string> pending, ReadOnlySpan<char> path)
+    {
+        int end = path.Length;
+        for (int i = path.Length - 1; i >= -1; i--)
+        {
+            if (i < 0 || path[i] == IOPath.DirectorySeparatorChar || path[i] == IOPath.AltDirectorySeparatorChar)
+            {
+                if (end > i + 1)
+                {
+                    pending.Push(path[(i + 1)..end].ToString());
+                }
+
+                end = i;
+            }
         }
     }
 

@@ -131,9 +131,12 @@ public sealed class SvgLoadOptions
 
     /// <summary>
     /// Gets the directory that file references of <c>image</c> elements resolve against. A reference that is
-    /// absolute, uses a URL scheme other than <c>data:</c>, or leaves the directory does not load. The default is
-    /// <see langword="null"/>: no file is read, and only <c>data:</c> URIs load. <see cref="SvgDocument.Load(string)"/>
-    /// does not set it, so reading other files is always an explicit choice of the caller.
+    /// absolute, uses a URL scheme other than <c>data:</c>, or leaves the directory does not load. Symbolic links and
+    /// junctions are followed, for the file and for the directories on the way to it, and the reference does not load when
+    /// the file that it reaches is outside the directory; a hard link to a file outside cannot be told apart from a file
+    /// inside. The default is <see langword="null"/>: no file is read, and only <c>data:</c> URIs load.
+    /// <see cref="SvgDocument.Load(string)"/> does not set it, so reading other files is always an explicit choice of the
+    /// caller.
     /// </summary>
     /// <exception cref="ArgumentException">The value is empty or consists only of white space.</exception>
     public string? ResourceBaseDirectory
