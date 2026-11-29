@@ -57,6 +57,17 @@ public class SvgSvg2HostileDocumentTests
         SvgGrowth.AssertLinear(small, large, 10);
     }
 
+    [Fact]
+    public void BoxesOfNestedGroups_LoadInLinearTimeInTheDepth()
+    {
+        // Every level asks for the object bounding box and the stroke box of everything below it. A document without
+        // custom properties must not pay the depth times the leaves for that: twenty times the depth around the same
+        // leaves is about 8% more elements, so the load may cost about 8% more, with the slack of SvgGrowth.
+        TimeSpan small = SvgGrowth.MeasureWarm(this.output, "20 levels, 5,000 leaves", () => Load(NestedStrokeBoxDocument(20, 5_000)));
+        TimeSpan large = SvgGrowth.Measure(this.output, "400 levels, 5,000 leaves", () => Load(NestedStrokeBoxDocument(400, 5_000)));
+        SvgGrowth.AssertLinear(small, large, (400D + 5_000D) / (20D + 5_000D));
+    }
+
     [Theory]
     [InlineData("0")]
     [InlineData("-1")]
@@ -108,10 +119,12 @@ public class SvgSvg2HostileDocumentTests
 
     private static void Draw(string svg)
     {
-        SvgDocument document = SvgDocument.Parse(svg, SvgSvg2RenderTests.TextOptions);
+        SvgDocument document = Load(svg);
         using Image<Rgba32> image = new(200, 200);
         image.Mutate(x => x.Paint(canvas => canvas.DrawSvg(document, new PointF(0, 0))));
     }
+
+    private static SvgDocument Load(string svg) => SvgDocument.Parse(svg, SvgSvg2RenderTests.TextOptions);
 
     internal static string PolygonDocument(string rule, int count)
     {

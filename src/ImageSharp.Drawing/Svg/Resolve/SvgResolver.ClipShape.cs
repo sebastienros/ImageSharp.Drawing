@@ -539,9 +539,11 @@ internal sealed partial class SvgResolver
             {
                 // The box is a function of the element, its style, and the viewport, so a style with a key of the style
                 // cache (one style value) and the same viewport has the box that was computed before. The box of the
-                // clip of a shape and the box query of a clipped ancestor ask for the same box.
+                // clip of a shape and the box query of a clipped ancestor ask for the same box. A document without a
+                // style cache yet has run no box query of children, so the box is not asked for again.
                 int styleKey = context.StyleKey;
-                if (styleKey != 0 && this.styles!.TryGetStrokeBox(element, styleKey, context.Viewport, out bounds, out bool known))
+                SvgStyleCache? styles = styleKey != 0 ? this.styles : null;
+                if (styles is not null && styles.TryGetStrokeBox(element, styleKey, context.Viewport, out bounds, out bool known))
                 {
                     return known;
                 }
@@ -554,10 +556,7 @@ internal sealed partial class SvgResolver
                     found = float.IsFinite(bounds.Width) && float.IsFinite(bounds.Height);
                 }
 
-                if (styleKey != 0)
-                {
-                    this.styles!.SetStrokeBox(element, styleKey, context.Viewport, bounds, found);
-                }
+                styles?.SetStrokeBox(element, styleKey, context.Viewport, bounds, found);
 
                 return found;
             }
@@ -583,7 +582,7 @@ internal sealed partial class SvgResolver
 
             case SvgElementKind.G:
             case SvgElementKind.A:
-                return this.TryGetChildrenStrokeBoundingBox(element, in context, Matrix3x2.Identity, context.Viewport, out bounds);
+                return this.TryGetGroupBoundingBox(element, in context, true, out bounds);
 
             case SvgElementKind.Switch:
             {
