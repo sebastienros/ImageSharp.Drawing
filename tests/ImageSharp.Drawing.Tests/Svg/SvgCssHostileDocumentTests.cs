@@ -87,6 +87,137 @@ public class SvgCssHostileDocumentTests
         SvgGrowth.AssertLinear(small, large, 10);
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    public void SubstitutionBudget_EndsAtTheSameCharacter_WhenStylesAreComputedAgain(int depth, bool over)
+    {
+        // Each rectangle substitutes 32,768 characters each time its style is computed: a box query of each clipped
+        // ancestor computes it twice more, so the styles of the nested rectangles are computed 2 * depth + 1 times. The
+        // document charges exactly the budget, or one character more, so the fill of the last rectangle, its last
+        // substitution, fits exactly, or fails and the rectangle takes the inherited black. Every computation charges the
+        // budget, also one that a cache could answer.
+        SvgDocument document = SvgDocument.Parse(BudgetDocument(depth, over, out int rectangles));
+        List<Color> fills = [];
+        foreach (SvgRenderNode node in document.Nodes)
+        {
+            if (node.Kind == SvgRenderNodeKind.Draw)
+            {
+                fills.Add(((SolidBrush)node.Fill!).Color);
+            }
+        }
+
+        Assert.Equal(rectangles, fills.Count);
+        for (int i = 0; i < fills.Count; i++)
+        {
+            Color expected = over && i == fills.Count - 1 ? Color.Black : Color.Green;
+            Assert.Equal(expected.ToPixel<Rgba32>(), fills[i].ToPixel<Rgba32>());
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SubstitutionMathFunctions_EndAtTheSameExpression_WhenStylesAreComputedAgain(bool over)
+    {
+        // Each substituted width is a math function that mixes units and takes a place in the table of the resolve;
+        // the styles of the clipped rectangles are computed three times. The document fills the table exactly, or needs
+        // one place more, so the width of the last rectangle is valid, or invalid at computed-value time (no rectangle).
+        SvgDocument document = SvgDocument.Parse(CalcTableDocument(over, out int rectangles));
+        int drawn = 0;
+        foreach (SvgRenderNode node in document.Nodes)
+        {
+            if (node.Kind == SvgRenderNodeKind.Draw)
+            {
+                Assert.Equal(17F, node.Bounds.Width);
+                drawn++;
+            }
+        }
+
+        Assert.Equal(over ? rectangles - 1 : rectangles, drawn);
+    }
+
+    /// <summary>
+    /// Builds a document whose <c>var()</c> substitutions charge exactly the substitution budget of a document, or one
+    /// character more when <paramref name="over"/> is set. The last substitution of the document is the fill of the last
+    /// rectangle.
+    /// </summary>
+    /// <param name="depth">The number of clipped groups around each counted rectangle.</param>
+    /// <param name="over">Whether the document charges one character more than the budget.</param>
+    /// <param name="rectangles">The number of rectangles.</param>
+    /// <returns>The document.</returns>
+    internal static string BudgetDocument(int depth, bool over, out int rectangles)
+    {
+        // A computation of a rectangle style charges 32,763 characters for --w and 5 for the fallback green.
+        const int unit = 32_768;
+        int computations = (2 * depth) + 1;
+        int nested = (int)(16_777_216 / unit) / computations;
+        int plain = (int)(16_777_216 / unit) - (nested * computations);
+        const string rectangle = "<rect width=\"1\" height=\"1\" style=\"--w: var(--l); fill: var(--c, green)\"/>";
+        StringBuilder builder = new(SvgOpen);
+        builder.Append(CultureInfo.InvariantCulture, $"<style>svg {{ --l: {new string('a', unit - 5)}; --one: a }}</style>");
+        if (over)
+        {
+            builder.Append("<g style=\"--q: var(--one)\"/>");
+        }
+
+        for (int i = 0; i < plain; i++)
+        {
+            builder.Append(rectangle);
+        }
+
+        for (int i = 0; i < nested; i++)
+        {
+            for (int level = 0; level < depth; level++)
+            {
+                builder.Append("<g style=\"clip-path: inset(0)\">");
+            }
+
+            builder.Append(rectangle);
+            for (int level = 0; level < depth; level++)
+            {
+                builder.Append("</g>");
+            }
+        }
+
+        rectangles = plain + nested;
+        return builder.Append("</svg>").ToString();
+    }
+
+    /// <summary>
+    /// Builds a document whose substituted values hold exactly as many math functions that mix units as the table of a
+    /// resolve takes, or one more when <paramref name="over"/> is set. The last of them is the width of the last
+    /// rectangle.
+    /// </summary>
+    /// <param name="over">Whether the document needs one place more than the table has.</param>
+    /// <param name="rectangles">The number of rectangles.</param>
+    /// <returns>The document.</returns>
+    internal static string CalcTableDocument(bool over, out int rectangles)
+    {
+        const int places = 65_536;
+        const int nested = places / 3;
+        int plain = places - (nested * 3) + (over ? 1 : 0);
+        const string rectangle = "<rect height=\"1\" style=\"width: calc(var(--a) + 1px)\"/>";
+        StringBuilder builder = new(SvgOpen);
+        builder.Append("<style>svg { --a: 1em }</style>");
+        for (int i = 0; i < plain; i++)
+        {
+            builder.Append(rectangle);
+        }
+
+        for (int i = 0; i < nested; i++)
+        {
+            builder.Append("<g style=\"clip-path: inset(0)\">").Append(rectangle).Append("</g>");
+        }
+
+        rectangles = plain + nested;
+        return builder.Append("</svg>").ToString();
+    }
+
     private static void Load(string document) => _ = SvgDocument.Parse(document);
 
     private static void AssertFallback(string document)

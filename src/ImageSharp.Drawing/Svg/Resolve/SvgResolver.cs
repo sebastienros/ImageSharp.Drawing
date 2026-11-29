@@ -55,6 +55,10 @@ internal sealed partial class SvgResolver : IDisposable
     private readonly bool viewBoxDisablesRendering;
     private readonly SvgPaintCache paints;
 
+    // The styles that box queries compute for the descendants of an element, which the other queries and the walk take
+    // again; it lives for one resolve, and only documents with custom properties or var() have one (see SvgStyleCache).
+    private readonly SvgStyleCache? styles;
+
     // The node list and the transform table live for one load and grow to sizes that are not known in advance (a
     // nested SVG image or a text run adds thousands of entries), so their storage is pooled and returns to the pool
     // when Resolve ends (see SvgPooledList<T>).
@@ -97,6 +101,7 @@ internal sealed partial class SvgResolver : IDisposable
         this.intrinsicSize = this.ComputeIntrinsicSize(rootUnits, out this.rootViewBox, out this.viewBoxDisablesRendering);
         this.units = new SvgUnitBasis(options.Dpi, this.rootStyle.FontSize, this.intrinsicSize, styleContext);
         this.paints = new SvgPaintCache(tree, this.units, in this.initialStyle);
+        this.styles = SvgStyleCache.IsUsedFor(tree) ? new SvgStyleCache(tree, this.units) : null;
         this.shapes = new IPath?[tree.Count];
         this.shapeContexts = new Vector3[tree.Count];
     }
@@ -160,6 +165,7 @@ internal sealed partial class SvgResolver : IDisposable
     {
         this.nodes.Dispose();
         this.transforms.Dispose();
+        this.styles?.Clear();
     }
 
     /// <summary>
@@ -188,7 +194,7 @@ internal sealed partial class SvgResolver : IDisposable
         if (renders)
         {
             this.instanceCount = 1;
-            SvgResolveContext context = new(in style, this.GetRootTransform(in style, mappedBox), mappedBox.Size, 1);
+            SvgResolveContext context = new(in style, this.GetRootTransform(in style, mappedBox), mappedBox.Size, 1, this.styles?.NewKey() ?? 0);
             if (this.TryBeginComposite(0, in style, ref context, out SvgCompositeScope composite))
             {
                 SvgFilterScope filter = default;
@@ -266,6 +272,27 @@ internal sealed partial class SvgResolver : IDisposable
     }
 
     /// <summary>
+    /// Computes the style of an element, through the style cache when the document has one.
+    /// </summary>
+    /// <param name="element">The element index.</param>
+    /// <param name="parent">The computed style of the parent.</param>
+    /// <param name="parentKey">The key of <paramref name="parent"/> in the style cache, or 0.</param>
+    /// <param name="kind">The kind of the element.</param>
+    /// <param name="keep">Whether the cache keeps the style for later calls: <see langword="true"/> for the box queries.</param>
+    /// <param name="key">When this method returns, contains the key of the style, or 0 when it has none.</param>
+    /// <returns>The computed style.</returns>
+    private SvgComputedStyle ComputeStyle(int element, in SvgComputedStyle parent, int parentKey, SvgElementKind kind, bool keep, out int key)
+    {
+        if (this.styles is SvgStyleCache styles)
+        {
+            return styles.Compute(element, in parent, parentKey, in this.initialStyle, kind, keep, out key);
+        }
+
+        key = 0;
+        return SvgComputedStyle.Compute(in this.tree.GetStyle(element), in parent, in this.initialStyle, this.units, kind);
+    }
+
+    /// <summary>
     /// Resolves the children of an element in document order.
     /// </summary>
     /// <param name="index">The element index.</param>
@@ -333,8 +360,9 @@ internal sealed partial class SvgResolver : IDisposable
             throw new InvalidImageContentException($"The SVG document exceeds the nesting depth limit of {this.maxDepth} through use references.");
         }
 
+        // A box query of an ancestor may have computed the style for the same parent style already.
         SvgComputedStyle parentStyle = parent.Style;
-        SvgComputedStyle style = SvgComputedStyle.Compute(in this.tree.GetStyle(index), in parentStyle, in this.initialStyle, this.units, kind);
+        SvgComputedStyle style = this.ComputeStyle(index, in parentStyle, parent.StyleKey, kind, false, out int styleKey);
 
         // display: none removes the subtree, and opacity 0 paints nothing.
         if (style.Display == SvgDisplay.None || style.Opacity <= 0F)
@@ -345,7 +373,7 @@ internal sealed partial class SvgResolver : IDisposable
         // The transform maps the user space of the element into the user space of its parent. With row vectors the
         // element transform comes first.
         Matrix3x2 transform = this.TryGetLocalTransform(index, in style, parent.Viewport, out Matrix3x2 local) ? local * parent.Transform : parent.Transform;
-        SvgResolveContext context = new(in style, transform, parent.Viewport, depth);
+        SvgResolveContext context = new(in style, transform, parent.Viewport, depth, styleKey);
 
         // Clipping, masking, blending, and isolation wrap the content of the element. A composite that takes over the
         // opacity of the element sets the opacity of the context to 1.
@@ -447,7 +475,7 @@ internal sealed partial class SvgResolver : IDisposable
             });
         }
 
-        SvgResolveContext contentContext = new(context.Style, content, contentViewport, context.Depth);
+        SvgResolveContext contentContext = new(context.Style, content, contentViewport, context.Depth, context.StyleKey);
         this.ResolveChildren(index, in contentContext);
 
         if (clips && this.nodes.Count == clip + 1)
@@ -857,8 +885,8 @@ internal sealed partial class SvgResolver : IDisposable
             }
 
             SvgElementKind kind = this.tree[child].Kind;
-            SvgComputedStyle style = SvgComputedStyle.Compute(in this.tree.GetStyle(child), context.Style, in this.initialStyle, this.units, kind);
-            SvgResolveContext childContext = new(in style, Matrix3x2.Identity, viewport, depth);
+            SvgComputedStyle style = this.ComputeStyle(child, context.Style, context.StyleKey, kind, true, out int styleKey);
+            SvgResolveContext childContext = new(in style, Matrix3x2.Identity, viewport, depth, styleKey);
             if (!this.TryGetObjectBoundingBox(child, in childContext, out RectangleF box))
             {
                 continue;
@@ -1116,11 +1144,16 @@ internal sealed partial class SvgResolver : IDisposable
 
         // Percentages in the other shapes refer to the viewport, and em and ex to the font size, so the shared geometry is
         // keyed by both. Instances in the same viewport, which is the usual case, share one path. Geometry from CSS can
-        // differ per instance, so such a shape is not cached.
+        // differ per instance, so such a shape is cached only for the style it was built from: the key of the style cache
+        // names one style value, and the box queries and the walk of one element see the same value (SvgStyleCache).
         Vector3 key = new(context.Viewport.Width, context.Viewport.Height, context.Style.FontSize);
         bool styled = HasStyledGeometry(context.Style.Geometry);
+        int styleKey = styled ? context.StyleKey : 0;
         IPath? cached = this.shapes[index];
-        if (!styled && cached is not null && this.shapeContexts[index] == key)
+        if ((!styled || styleKey != 0)
+            && cached is not null
+            && this.shapeContexts[index] == key
+            && (this.styles?.GetShapeKey(index) ?? 0) == styleKey)
         {
             return cached;
         }
@@ -1132,10 +1165,13 @@ internal sealed partial class SvgResolver : IDisposable
             _ => this.CreateLine(index, in context),
         };
 
-        if (shape is not null && !styled)
+        if (shape is not null && (!styled || styleKey != 0))
         {
             this.shapes[index] = shape;
             this.shapeContexts[index] = key;
+
+            // Only documents with custom properties have a style cache and give styles keys.
+            this.styles?.SetShapeKey(index, styleKey);
         }
 
         return shape;

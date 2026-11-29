@@ -22,6 +22,32 @@ internal sealed class SvgSubstitutionBudget
     private long remaining = MaxCharacters;
 
     /// <summary>
+    /// Gets the number of characters that the budget still covers. It is 0 once a charge has failed.
+    /// </summary>
+    public long Remaining => this.remaining;
+
+    /// <summary>
+    /// Charges the characters of several substitutions at once, when the budget covers all of them.
+    /// </summary>
+    /// <remarks>
+    /// A sequence of charges that <see cref="TryCharge(int)"/> makes all succeed exactly when their sum is at most
+    /// <see cref="Remaining"/>, and then leave the budget where this call leaves it. On failure this call changes nothing,
+    /// so the caller can make the charges one by one instead and fail at the same charge as they would.
+    /// </remarks>
+    /// <param name="count">The sum of the characters.</param>
+    /// <returns><see langword="true"/> if the budget covered them and was charged; otherwise, <see langword="false"/>.</returns>
+    public bool TryChargeAll(long count)
+    {
+        if (count > this.remaining)
+        {
+            return false;
+        }
+
+        this.remaining -= count;
+        return true;
+    }
+
+    /// <summary>
     /// Charges characters to the budget.
     /// </summary>
     /// <param name="count">The number of characters.</param>

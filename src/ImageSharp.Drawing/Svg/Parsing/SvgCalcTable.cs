@@ -97,6 +97,38 @@ internal sealed class SvgCalcTable
     }
 
     /// <summary>
+    /// Adds again the expressions that a range of earlier additions added, in the same order, when all of them fit.
+    /// </summary>
+    /// <remarks>
+    /// The style cache of the resolve (<see cref="SvgStyleCache"/>) uses this for a style that it takes from the cache:
+    /// computing the style again would add the same expressions, so the table holds as many expressions as without the
+    /// cache, and the limit <see cref="MaxExpressions"/> applies at the same expression. On failure nothing is added.
+    /// </remarks>
+    /// <param name="first">The position of the first expression of the range, counted from 0 in the order of addition.</param>
+    /// <param name="count">The number of expressions.</param>
+    /// <returns><see langword="true"/> if the expressions were added; <see langword="false"/> when they do not all fit.</returns>
+    public bool TryAddAgain(int first, int count)
+    {
+        if (count == 0)
+        {
+            return true;
+        }
+
+        List<SvgCalcExpression> list = this.expressions!;
+        if (list.Count + count > MaxExpressions)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            list.Add(list[first + i]);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Returns the expression of a length of unit <see cref="SvgLengthUnit.Calc"/>.
     /// </summary>
     /// <param name="value">The length.</param>
