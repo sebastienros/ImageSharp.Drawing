@@ -59,6 +59,11 @@ internal sealed class SvgStyleContext
     public SvgCalcTable SubstitutionCalc => this.substitutionCalc ??= new SvgCalcTable(true);
 
     /// <summary>
+    /// Gets the number of expressions in <see cref="SubstitutionCalc"/>, without creating the table.
+    /// </summary>
+    public int SubstitutionCalcCount => this.substitutionCalc?.Count ?? 0;
+
+    /// <summary>
     /// Returns the expression of a length of unit <see cref="SvgLengthUnit.Calc"/>.
     /// </summary>
     /// <param name="value">The length.</param>

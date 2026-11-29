@@ -136,6 +136,82 @@ public class SvgCssVariableTests
         Assert.Null(long24);
     }
 
+    // The box queries of clip shapes compute the styles of the descendants before the walk does, and the resolve keeps
+    // those styles, the shapes, and the stroke boxes for the walk. The values must be those of the same document written
+    // without var(): in nested clips, in a layer, in a nested viewport, and in use instances that substitute different
+    // values into the same element.
+    [Fact]
+    public void Var_InBoxQueriesOfClipShapes_ResolvesAsLiteralValues()
+    {
+        const string variables = """
+            <style>
+            svg { --pad: 4px; --w: 20px; --c: green; --sw: 2px }
+            .cell { clip-path: inset(1px round var(--pad)) }
+            .box { x: var(--pad); y: var(--pad); width: var(--w); height: calc(var(--w) / 2); fill: var(--c); stroke: var(--c); stroke-width: var(--sw); clip-path: circle(45%) }
+            </style>
+            <g class="cell" style="transform: translate(10px, 10px)">
+              <rect class="box"/>
+              <g style="clip-path: inset(0); opacity: 0.5"><circle style="cx: calc(var(--w) * 2); cy: var(--w); r: var(--pad); fill: var(--c)"/><rect class="box" style="--w: 30px"/></g>
+              <svg x="40" width="50" height="50"><rect class="box" style="mix-blend-mode: multiply"/></svg>
+            </g>
+            <defs><g id="u" class="cell"><rect class="box"/></g></defs>
+            <use href="#u" x="60" style="--w: 12px"/>
+            <use href="#u" x="90" style="--pad: 2px"/>
+            <g style="clip-path: inset(0)"><g style="clip-path: inset(0) stroke-box"><rect class="box" style="--sw: 4px; stroke-linejoin: round"/></g></g>
+            """;
+
+        const string literals = """
+            <style>
+            .cell { clip-path: inset(1px round 4px) }
+            .box { x: 4px; y: 4px; width: 20px; height: 10px; fill: green; stroke: green; stroke-width: 2px; clip-path: circle(45%) }
+            </style>
+            <g class="cell" style="transform: translate(10px, 10px)">
+              <rect class="box"/>
+              <g style="clip-path: inset(0); opacity: 0.5"><circle style="cx: 40px; cy: 20px; r: 4px; fill: green"/><rect class="box" style="width: 30px; height: 15px"/></g>
+              <svg x="40" width="50" height="50"><rect class="box" style="mix-blend-mode: multiply"/></svg>
+            </g>
+            <g transform="translate(60 0)"><g class="cell"><rect class="box" style="width: 12px; height: 6px"/></g></g>
+            <g transform="translate(90 0)"><g class="cell" style="clip-path: inset(1px round 2px)"><rect class="box" style="x: 2px; y: 2px"/></g></g>
+            <g style="clip-path: inset(0)"><g style="clip-path: inset(0) stroke-box"><rect class="box" style="stroke-width: 4px; stroke-linejoin: round"/></g></g>
+            """;
+
+        Assert.Equal(DescribeNodes(SvgDocument.Parse(SvgOpen + literals + "</svg>")), DescribeNodes(SvgDocument.Parse(SvgOpen + variables + "</svg>")));
+    }
+
+    private static List<string> DescribeNodes(SvgDocument document)
+    {
+        static string Box(RectangleF box, System.Numerics.Matrix3x2 transform)
+        {
+            RectangleF mapped = RectangleF.Transform(box, transform);
+            return string.Create(CultureInfo.InvariantCulture, $"{mapped.X:0.###} {mapped.Y:0.###} {mapped.Width:0.###} {mapped.Height:0.###}");
+        }
+
+        List<string> nodes = [];
+        foreach (SvgRenderNode node in document.Nodes)
+        {
+            System.Numerics.Matrix3x2 transform = node.TransformIndex >= 0 ? document.Transforms[node.TransformIndex] : System.Numerics.Matrix3x2.Identity;
+            if (node.Kind == SvgRenderNodeKind.Draw)
+            {
+                string fill = node.Fill is SixLabors.ImageSharp.Drawing.Processing.SolidBrush solid ? solid.Color.ToHex() : "-";
+                string stroke = node.Stroke is null ? "-" : node.Stroke.StrokeWidth.ToString(CultureInfo.InvariantCulture);
+                nodes.Add($"draw {Box(node.Path!.Bounds, transform)} {fill} {stroke}");
+            }
+            else if (node.Kind == SvgRenderNodeKind.BeginClip)
+            {
+                foreach (IPath clip in node.Clip!)
+                {
+                    nodes.Add($"clip {Box(clip.Bounds, transform)}");
+                }
+            }
+            else
+            {
+                nodes.Add(node.Kind.ToString());
+            }
+        }
+
+        return nodes;
+    }
+
     private static SvgComputedStyle Compute(string content, string id)
     {
         SvgElementTree tree = SvgReader.Read(SvgOpen + content + "</svg>", SvgReaderOptions.Default);

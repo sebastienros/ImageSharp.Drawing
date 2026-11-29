@@ -537,14 +537,29 @@ internal sealed partial class SvgResolver
             case SvgElementKind.Polyline:
             case SvgElementKind.Polygon:
             {
-                IPath? path = this.GetShape(element, kind, in context);
-                if (path is null)
+                // The box is a function of the element, its style, and the viewport, so a style with a key of the style
+                // cache (one style value) and the same viewport has the box that was computed before. The box of the
+                // clip of a shape and the box query of a clipped ancestor ask for the same box.
+                int styleKey = context.StyleKey;
+                if (styleKey != 0 && this.styles!.TryGetStrokeBox(element, styleKey, context.Viewport, out bounds, out bool known))
                 {
-                    return false;
+                    return known;
                 }
 
-                bounds = GetStrokeBounds(path, in style, this.GetStrokeWidth(in style, context.Viewport));
-                return float.IsFinite(bounds.Width) && float.IsFinite(bounds.Height);
+                IPath? path = this.GetShape(element, kind, in context);
+                bool found = false;
+                if (path is not null)
+                {
+                    bounds = GetStrokeBounds(path, in style, this.GetStrokeWidth(in style, context.Viewport));
+                    found = float.IsFinite(bounds.Width) && float.IsFinite(bounds.Height);
+                }
+
+                if (styleKey != 0)
+                {
+                    this.styles!.SetStrokeBox(element, styleKey, context.Viewport, bounds, found);
+                }
+
+                return found;
             }
 
             case SvgElementKind.A when this.IsActiveTextSpan(element):
@@ -678,8 +693,8 @@ internal sealed partial class SvgResolver
             }
 
             SvgElementKind kind = this.tree[child].Kind;
-            SvgComputedStyle style = SvgComputedStyle.Compute(in this.tree.GetStyle(child), context.Style, in this.initialStyle, this.units, kind);
-            SvgResolveContext childContext = new(in style, Matrix3x2.Identity, viewport, depth);
+            SvgComputedStyle style = this.ComputeStyle(child, context.Style, context.StyleKey, kind, true, out int styleKey);
+            SvgResolveContext childContext = new(in style, Matrix3x2.Identity, viewport, depth, styleKey);
             if (!this.TryGetStrokeBoundingBox(child, in childContext, out RectangleF box))
             {
                 continue;
