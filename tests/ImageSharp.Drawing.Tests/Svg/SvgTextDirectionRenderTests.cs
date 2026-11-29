@@ -13,7 +13,7 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 /// <summary>
 /// Reference image tests for vertical and bidirectional SVG text. The documents use Open Sans, Noto Sans KR, and
 /// me_quran from <c>TestFonts</c>. Each reference image was accepted after a comparison with the Chromium render oracle
-/// with the same fonts: <c>node tests/SvgTools/render-svg.js --font-dir tests/ImageSharp.Drawing.Tests/TestFonts
+/// with the same fonts: <c>dotnet run tests/SvgTools/render-svg.cs -- --font-dir tests/ImageSharp.Drawing.Tests/TestFonts
 /// --generic-family serif="Open Sans" --width 200 ...</c>; see <c>tests/SvgTools/README.md</c>.
 /// </summary>
 [GroupOutput("Svg")]

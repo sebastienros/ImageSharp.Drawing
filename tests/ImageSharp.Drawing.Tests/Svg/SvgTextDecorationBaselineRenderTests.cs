@@ -13,7 +13,7 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 /// <summary>
 /// Reference image tests for <c>text-decoration</c> and the baseline properties of SVG text. The documents use Open Sans
 /// and Inter Light from <c>TestFonts</c>. Each reference image was compared with the Chromium render oracle with the same
-/// fonts: <c>node tests/SvgTools/render-svg.js --font-dir tests/ImageSharp.Drawing.Tests/TestFonts --generic-family
+/// fonts: <c>dotnet run tests/SvgTools/render-svg.cs -- --font-dir tests/ImageSharp.Drawing.Tests/TestFonts --generic-family
 /// serif="Open Sans" --width 200 ...</c>; see <c>tests/SvgTools/README.md</c>. The baselines match Chromium up to its
 /// rounding of the ascent and descent to whole pixels. The decorations differ from Chromium where the renderer follows
 /// the font metrics and SVG 1.1, as <c>SvgResolver.TextDecorations.cs</c> documents: thickness, overline position, the

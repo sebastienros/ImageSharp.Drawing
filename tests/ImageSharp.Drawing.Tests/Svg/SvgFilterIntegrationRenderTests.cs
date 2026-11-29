@@ -11,8 +11,8 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 
 /// <summary>
 /// Reference image tests for SVG filters in combination with the other features. Each reference image was compared
-/// with the Chromium render oracle at the same size, with Open Sans as the only font (<c>node tests/SvgTools/render-svg.js
-/// --font-dir &lt;dir with OpenSans-Regular.ttf&gt; --generic-family "serif=Open Sans" --width 200 ...</c>; see
+/// with the Chromium render oracle at the same size, with Open Sans as the only font (<c>dotnet run tests/SvgTools/render-svg.cs
+/// -- --font-dir &lt;dir with OpenSans-Regular.ttf&gt; --generic-family "serif=Open Sans" --width 200 ...</c>; see
 /// <c>tests/SvgTools/README.md</c>). The renders differ from Chromium by antialiasing only: at most 6 pixels of the
 /// compositing document and none of the others differ by more than 24 levels outside the glyphs of the text, which
 /// Chromium hints, and the edge of the unfiltered circle of the root document, where Chromium covers less than the
