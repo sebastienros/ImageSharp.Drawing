@@ -107,6 +107,15 @@ internal sealed partial class SvgPropertyParser
 
     private readonly SvgColorCache colors = new();
 
+    // True while TryParsePresentationAttribute parses a value; see IsUnitlessInCss.
+    private bool presentationAttribute;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the declarations that <see cref="TryParse"/> reads come from a
+    /// <c>style</c> attribute. The reader sets it around the attribute; see <see cref="IsUnitlessInCss"/>.
+    /// </summary>
+    public bool InStyleAttribute { get; set; }
+
     /// <summary>
     /// Gets the dash length table. <see cref="SvgDashArray"/> values index into it.
     /// </summary>
@@ -131,6 +140,28 @@ internal sealed partial class SvgPropertyParser
     /// <returns><see langword="true"/> if the property is known; otherwise, <see langword="false"/>.</returns>
     public static bool TryGetProperty(ReadOnlySpan<char> name, out SvgPropertyId property)
         => PropertyLookup.TryGetValue(name, out property);
+
+    /// <summary>
+    /// Parses the value of a presentation attribute, as <see cref="TryParse"/> does for a declaration, except that a
+    /// length of every property may be a number without a unit, in user units, as SVG defines for presentation
+    /// attributes.
+    /// </summary>
+    /// <param name="property">The property.</param>
+    /// <param name="source">The attribute value.</param>
+    /// <param name="style">The style that receives the value.</param>
+    /// <returns><see langword="true"/> if the value is valid; otherwise, <see langword="false"/>.</returns>
+    public bool TryParsePresentationAttribute(SvgPropertyId property, ReadOnlySpan<char> source, ref SvgSpecifiedStyle style)
+    {
+        this.presentationAttribute = true;
+        try
+        {
+            return this.TryParse(property, source, ref style);
+        }
+        finally
+        {
+            this.presentationAttribute = false;
+        }
+    }
 
     /// <summary>
     /// Parses a property value and stores it in <paramref name="style"/>. An invalid value leaves the style unchanged, as
@@ -306,7 +337,15 @@ internal sealed partial class SvgPropertyParser
                     return false;
                 }
 
-                style.StrokeDashArray = new SvgDashArray(start, this.DashLengths.Count - start);
+                // A list with a font-relative length is marked, so that the computed style converts it at the element that
+                // declares it; any other list is used as it is.
+                bool fontRelative = false;
+                for (int i = start; i < this.DashLengths.Count; i++)
+                {
+                    fontRelative |= SvgDashArray.IsFontRelativeLength(this.DashLengths[i]);
+                }
+
+                style.StrokeDashArray = new SvgDashArray(start, this.DashLengths.Count - start, fontRelative);
                 break;
             case SvgPropertyId.StrokeDashOffset:
                 if (!SvgLength.TryParse(source, out SvgLength offset))
@@ -317,7 +356,7 @@ internal sealed partial class SvgPropertyParser
                 style.StrokeDashOffset = offset;
                 break;
             case SvgPropertyId.FontSize:
-                if (!TryParseFontSize(source, out SvgLength fontSize))
+                if (!TryParseFontSize(source, out SvgLength fontSize) || this.IsUnitlessInCss(fontSize))
                 {
                     return false;
                 }
@@ -338,8 +377,8 @@ internal sealed partial class SvgPropertyParser
                     : SvgFilterStyle.IsFilterProperty(property)
                     ? this.TryParseFilter(property, source, ref style)
                     : SvgGeometryStyle.IsGeometryProperty(property)
-                    ? TryParseGeometry(property, source, ref style)
-                    : TryParseExtended(property, source, ref style);
+                    ? this.TryParseGeometry(property, source, ref style)
+                    : this.TryParseExtended(property, source, ref style);
 
                 if (!valid)
                 {
@@ -412,7 +451,7 @@ internal sealed partial class SvgPropertyParser
     /// <param name="source">The trimmed value, which is not a CSS-wide keyword.</param>
     /// <param name="style">The style that receives the value.</param>
     /// <returns><see langword="true"/> if the value is valid; otherwise, <see langword="false"/>.</returns>
-    private static bool TryParseExtended(SvgPropertyId property, ReadOnlySpan<char> source, ref SvgSpecifiedStyle style)
+    private bool TryParseExtended(SvgPropertyId property, ReadOnlySpan<char> source, ref SvgSpecifiedStyle style)
     {
         // Parse first and create the extension only for a valid value, so an invalid declaration allocates nothing.
         int keyword;
@@ -517,7 +556,9 @@ internal sealed partial class SvgPropertyParser
                 style.GetOrCreateExtended().ColorInterpolation = (SvgColorInterpolation)keyword;
                 return true;
             case SvgPropertyId.TransformOrigin:
-                if (!TryParseTransformOrigin(source, out SvgLength originX, out SvgLength originY))
+                // A number without a unit is valid only in the presentation attribute, also in Chromium.
+                if (!TryParseTransformOrigin(source, out SvgLength originX, out SvgLength originY)
+                    || (!this.presentationAttribute && (IsUnitless(originX) || IsUnitless(originY))))
                 {
                     return false;
                 }
@@ -816,6 +857,32 @@ internal sealed partial class SvgPropertyParser
         value = SvgDisplay.Inline;
         return TryParseKeyword(source, DisplayKeywords, out _);
     }
+
+    /// <summary>
+    /// Returns whether a length is a number without a unit, other than zero, in a place where a property that CSS
+    /// defines needs a unit, which makes the declaration invalid.
+    /// </summary>
+    /// <remarks>
+    /// SVG 1.1 ("Basic data types") makes the unit optional only for the properties that SVG defines and in presentation
+    /// attributes; SVG 2 adds numbers to the grammar of the stroke properties. The callers are the properties that CSS
+    /// defines and that the unitless length quirk of browsers covers: <c>font-size</c>, <c>letter-spacing</c>,
+    /// <c>word-spacing</c>, <c>width</c>, and <c>height</c>. A style sheet needs the unit. A <c>style</c> attribute
+    /// takes the number: CSS does not allow it there, but the Chromium oracle draws it, and documents that were written
+    /// for browsers and for the renderers that accept the number everywhere rely on it. <c>transform-origin</c> is not
+    /// part of the quirk and needs the unit in every declaration.
+    /// </remarks>
+    /// <param name="value">The parsed length.</param>
+    /// <returns><see langword="true"/> if the declaration is invalid for it; otherwise, <see langword="false"/>.</returns>
+    private bool IsUnitlessInCss(SvgLength value)
+        => !this.presentationAttribute && !this.InStyleAttribute && IsUnitless(value);
+
+    /// <summary>
+    /// Returns whether a length is a number without a unit other than zero.
+    /// </summary>
+    /// <param name="value">The parsed length.</param>
+    /// <returns><see langword="true"/> for such a number; otherwise, <see langword="false"/>.</returns>
+    private static bool IsUnitless(SvgLength value)
+        => value.Unit == SvgLengthUnit.Number && value.Value != 0F;
 
     /// <summary>
     /// Parses a <c>font-size</c> value: a non-negative length or percentage, an absolute-size keyword, or a relative-size

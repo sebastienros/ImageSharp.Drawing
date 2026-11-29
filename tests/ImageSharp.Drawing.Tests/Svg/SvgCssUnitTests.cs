@@ -41,6 +41,46 @@ public class SvgCssUnitTests
         Assert.Equal(expected, document.Nodes[0].Path!.Bounds.Width, 3);
     }
 
+    // ch in a geometry attribute refers to the font of each instance: two use elements with fonts whose "0" differs draw
+    // two widths at the same font size. The second instance took the shared path of the first.
+    [Theory]
+    [InlineData("rect", "width=\"10ch\" height=\"5\"")]
+    [InlineData("ellipse", "cx=\"10ch\" rx=\"10ch\" ry=\"5\"")]
+    [InlineData("line", "x2=\"10ch\" stroke=\"black\"")]
+    [InlineData("rect", "width=\"calc(5ch + 5ch)\" height=\"5\"")]
+    public void Ch_InTheGeometryOfAUsedShape_RefersToTheFontOfEachInstance(string kind, string attributes)
+    {
+        FontCollection fonts = new();
+        float[] expected = new float[2];
+        string[] names = ["OpenSans-Regular.ttf", "WendyOne-Regular.ttf"];
+        for (int i = 0; i < names.Length; i++)
+        {
+            FontFamily family = fonts.Add(TestFontUtilities.GetPath(names[i]));
+            Assert.True(family.CreateFont(20F).FontMetrics.TryGetGlyphMetrics(
+                new CodePoint('0'),
+                TextAttributes.None,
+                TextDecorations.None,
+                LayoutMode.HorizontalTopBottom,
+                ColorFontSupport.None,
+                default,
+                out FontGlyphMetrics zero));
+            expected[i] = (kind == "ellipse" ? 20F : 10F) * 20F * zero.AdvanceWidth / zero.UnitsPerEm;
+        }
+
+        Assert.NotEqual(expected[0], expected[1], 1);
+
+        SvgDocument document = SvgDocument.Parse(
+            SvgOpen + $"><defs><{kind} id=\"s\" {attributes}/></defs>"
+            + "<use href=\"#s\" font-family=\"Open Sans\" font-size=\"20\"/>"
+            + "<use href=\"#s\" font-family=\"Wendy One\" font-size=\"20\"/></svg>",
+            new SvgLoadOptions { FontCollection = fonts });
+        SvgRenderNode[] nodes = document.Nodes.ToArray();
+
+        Assert.Equal(2, nodes.Length);
+        Assert.Equal(expected[0], nodes[0].Path!.Bounds.Width, 2);
+        Assert.Equal(expected[1], nodes[1].Path!.Bounds.Width, 2);
+    }
+
     // Without a font, and for the font size itself, ch falls back to half the font size; ch in font-size refers to the
     // font of the parent.
     [Fact]
@@ -202,5 +242,47 @@ public class SvgCssUnitTests
         Assert.Equal(0, image[15, 5].A);
         Assert.Equal(255, image[25, 5].A);
         Assert.Equal(0, image[35, 5].A);
+    }
+
+    // CSS Values 4: a font-relative length computes to pixels at the element that declares it, so a shape that inherits a
+    // dash array takes the font of the declaring element, not its own. The Chromium oracle draws dashes of 10 units for
+    // each case with em (12 for the calc case); the painted path has a font size of 40 or more, whose em made dashes of 40.
+    [Theory]
+    [InlineData("<g font-size=\"10\" stroke-dasharray=\"1em\">{0}</g>", 10F)]
+    [InlineData("<g font-size=\"20\" stroke-dasharray=\"1ex\">{0}</g>", 10F)]
+    [InlineData("<g font-size=\"10\" stroke-dasharray=\"calc(1em + 2px)\">{0}</g>", 12F)]
+    [InlineData("<style>g {{ stroke-dasharray: 1em 1em }}</style><g font-size=\"10\">{0}</g>", 10F)]
+    [InlineData("<g style=\"--d: 1em; stroke-dasharray: var(--d)\" font-size=\"10\">{0}</g>", 10F)]
+    [InlineData("<g font-size=\"10\" stroke-dasharray=\"1em\"><g font-size=\"60\" stroke-dasharray=\"inherit\">{0}</g></g>", 10F)]
+    [InlineData("<defs>{0}</defs><g font-size=\"10\" stroke-dasharray=\"1em\"><use href=\"#p\" font-size=\"50\"/></g>", 10F)]
+    [InlineData("<g font-family=\"Open Sans\" font-size=\"10\" stroke-dasharray=\"2ch\">{0}</g>", 0F)]
+    public void FontRelativeDashLengths_ComputeAtTheDeclaringElement(string format, float dash)
+    {
+        FontCollection fonts = new();
+        FontFamily family = fonts.Add(TestFontUtilities.GetPath("OpenSans-Regular.ttf"));
+        if (dash == 0F)
+        {
+            // Two ch of Open Sans at the font size 10 of the group.
+            Assert.True(family.CreateFont(10F).FontMetrics.TryGetGlyphMetrics(
+                new CodePoint('0'),
+                TextAttributes.None,
+                TextDecorations.None,
+                LayoutMode.HorizontalTopBottom,
+                ColorFontSupport.None,
+                default,
+                out FontGlyphMetrics zero));
+            dash = 2F * 10F * zero.AdvanceWidth / zero.UnitsPerEm;
+        }
+
+        const string line = "<path id=\"p\" font-size=\"40\" d=\"M0 10 H240\" stroke=\"black\" stroke-width=\"10\"/>";
+        SvgDocument document = SvgDocument.Parse(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"20\">" + string.Format(format, line) + "</svg>",
+            new SvgLoadOptions { FontCollection = fonts });
+        using Image<Rgba32> image = document.Render<Rgba32>();
+
+        // Dash, gap, dash: the middle of each.
+        Assert.Equal(255, image[(int)(dash * 0.5F), 10].A);
+        Assert.Equal(0, image[(int)(dash * 1.5F), 10].A);
+        Assert.Equal(255, image[(int)(dash * 2.5F), 10].A);
     }
 }

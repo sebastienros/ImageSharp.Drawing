@@ -14,10 +14,17 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// <para>
 /// The document renders on a screen: the media types <c>all</c> and <c>screen</c> match, every other type does not. The
 /// features <c>width</c>, <c>height</c> (with the <c>min-</c> and <c>max-</c> prefixes and the range syntax),
-/// <c>aspect-ratio</c>, and <c>orientation</c> are evaluated against the viewport that the caller gives. Every other
-/// feature is unknown. Conditions use the three-valued logic of the specification: an unknown feature makes its condition
-/// unknown, <c>not</c> keeps it unknown, and an unknown query does not match. A malformed query is <c>not all</c> and
-/// does not match; the other queries of its list still count.
+/// <c>aspect-ratio</c>, and <c>orientation</c> are evaluated against the viewport that the caller gives. The other
+/// features that the Chromium oracle knows take the values that it reports when it renders an SVG document as an image
+/// (<see cref="TryGetDiscreteFeature"/> and <see cref="TryGetFeature"/>), so a document styles itself as it does there.
+/// Every other feature is unknown, and so are the deprecated <c>device-width</c>, <c>device-height</c>, and
+/// <c>device-aspect-ratio</c>. Conditions use the three-valued logic of the specification: an unknown feature makes its
+/// condition unknown, <c>not</c> keeps it unknown, and an unknown query does not match. A malformed query is
+/// <c>not all</c> and does not match; the other queries of its list still count.
+/// </para>
+/// <para>
+/// A length, an integer, and the parts of a ratio may be math functions (<c>calc()</c>, <c>min()</c>, <c>max()</c>,
+/// <c>clamp()</c>), as in Chromium. A math function of a resolution is not supported and is unknown.
 /// </para>
 /// <para>
 /// Relative lengths use the initial font size of 16 pixels, as media queries require.
@@ -29,6 +36,66 @@ internal static class SvgCssMediaQuery
     /// The maximum nesting depth of parentheses in a media condition. Deeper conditions are malformed.
     /// </summary>
     private const int MaxNesting = 16;
+
+    /// <summary>
+    /// The discrete features of <see cref="TryGetDiscreteFeature"/>: the name, the value, and the keywords.
+    /// </summary>
+    private static readonly (string Name, string Value, string[] Keywords)[] DiscreteFeatures =
+    [
+        ("prefers-color-scheme", "light", ["light", "dark"]),
+        ("prefers-reduced-motion", "no-preference", ["no-preference", "reduce"]),
+        ("prefers-contrast", "no-preference", ["no-preference", "more", "less", "custom"]),
+        ("prefers-reduced-transparency", "no-preference", ["no-preference", "reduce"]),
+        ("color-gamut", "srgb", ["srgb", "p3", "rec2020"]),
+        ("dynamic-range", "standard", ["standard", "high"]),
+        ("hover", "none", ["none", "hover"]),
+        ("any-hover", "none", ["none", "hover"]),
+        ("pointer", "none", ["none", "coarse", "fine"]),
+        ("any-pointer", "none", ["none", "coarse", "fine"]),
+        ("scripting", "none", ["none", "initial-only", "enabled"]),
+        ("update", "fast", ["none", "slow", "fast"]),
+        ("forced-colors", "none", ["none", "active"]),
+        ("display-mode", "browser", ["fullscreen", "standalone", "minimal-ui", "browser", "picture-in-picture", "window-controls-overlay"]),
+        ("overflow-block", "scroll", ["none", "scroll", "paged"]),
+        ("overflow-inline", "scroll", ["none", "scroll"]),
+        ("device-posture", "continuous", ["continuous", "folded"]),
+    ];
+
+    /// <summary>
+    /// The type of the values that a numeric media feature takes.
+    /// </summary>
+    private enum FeatureType : byte
+    {
+        /// <summary>
+        /// Not a known numeric feature.
+        /// </summary>
+        None,
+
+        /// <summary>
+        /// A length in pixels.
+        /// </summary>
+        Length,
+
+        /// <summary>
+        /// A ratio.
+        /// </summary>
+        Ratio,
+
+        /// <summary>
+        /// A resolution in dppx.
+        /// </summary>
+        Resolution,
+
+        /// <summary>
+        /// An integer, with the <c>min-</c> and <c>max-</c> prefixes and the range syntax.
+        /// </summary>
+        Integer,
+
+        /// <summary>
+        /// The integer of <c>grid</c>, which takes an exact value only.
+        /// </summary>
+        Grid
+    }
 
     /// <summary>
     /// The three-valued result of a media condition.
@@ -350,6 +417,32 @@ internal static class SvgCssMediaQuery
         if (tokens[0].Kind == SvgCssTokenKind.Ident && (tokens.Length == 1 || tokens[1].Kind == SvgCssTokenKind.Colon))
         {
             ReadOnlySpan<char> name = Name(text, tokens[0]);
+            if (TryGetDiscreteFeature(name, out string current, out string[] values))
+            {
+                // Boolean context: true unless the value is none or no-preference. Otherwise the one value must be a
+                // keyword of the feature; another keyword is unknown, as in Chromium.
+                if (tokens.Length == 1)
+                {
+                    return current is "none" or "no-preference" ? Result.False : Result.True;
+                }
+
+                if (tokens.Length != 3 || tokens[2].Kind != SvgCssTokenKind.Ident)
+                {
+                    return Result.Unknown;
+                }
+
+                ReadOnlySpan<char> keyword = Name(text, tokens[2]);
+                foreach (string value in values)
+                {
+                    if (Ascii.EqualsIgnoreCase(keyword, value))
+                    {
+                        return value == current ? Result.True : Result.False;
+                    }
+                }
+
+                return Result.Unknown;
+            }
+
             if (tokens.Length == 1)
             {
                 // Boolean context: true when the feature value is not zero or none. The orientation is always portrait
@@ -395,13 +488,14 @@ internal static class SvgCssMediaQuery
                 return IsKeyword(text, tokens[2], "landscape") ? (portrait ? Result.False : Result.True) : Result.Unknown;
             }
 
-            if (!TryGetFeature(name, viewport, out float actual, out bool isRatio))
+            // grid takes only an exact value; the other numeric features also take a prefix.
+            if (!TryGetFeature(name, viewport, out float actual, out FeatureType type) || (prefix != 0 && type == FeatureType.Grid))
             {
                 return Result.Unknown;
             }
 
             int index = 2;
-            if (!TryParseValue(text, tokens, ref index, isRatio, viewport, out float expected) || index != tokens.Length)
+            if (!TryParseValue(text, tokens, ref index, type, viewport, out float expected) || index != tokens.Length)
             {
                 return Result.Unknown;
             }
@@ -422,11 +516,22 @@ internal static class SvgCssMediaQuery
     /// <returns>The result.</returns>
     private static Result EvaluateRange(ReadOnlySpan<char> text, ReadOnlySpan<SvgCssToken> tokens, SizeF viewport)
     {
-        // Find the feature name: the only identifier outside a value. Lengths and ratios are not identifiers.
+        // Find the feature name: the only identifier outside a value. Lengths and ratios are not identifiers, and the
+        // identifiers inside a math function, such as pi, belong to the value.
         int nameIndex = -1;
+        int level = 0;
         for (int t = 0; t < tokens.Length; t++)
         {
-            if (tokens[t].Kind == SvgCssTokenKind.Ident)
+            SvgCssTokenKind kind = tokens[t].Kind;
+            if (kind is SvgCssTokenKind.Function or SvgCssTokenKind.OpenParenthesis)
+            {
+                level++;
+            }
+            else if (kind == SvgCssTokenKind.CloseParenthesis)
+            {
+                level--;
+            }
+            else if (kind == SvgCssTokenKind.Ident && level == 0)
             {
                 if (nameIndex >= 0)
                 {
@@ -437,7 +542,9 @@ internal static class SvgCssMediaQuery
             }
         }
 
-        if (nameIndex < 0 || !TryGetFeature(Name(text, tokens[nameIndex]), viewport, out float actual, out bool isRatio))
+        if (nameIndex < 0
+            || !TryGetFeature(Name(text, tokens[nameIndex]), viewport, out float actual, out FeatureType type)
+            || type == FeatureType.Grid)
         {
             return Result.Unknown;
         }
@@ -447,7 +554,7 @@ internal static class SvgCssMediaQuery
         int i = 0;
         if (nameIndex > 0)
         {
-            if (!TryParseValue(text, tokens, ref i, isRatio, viewport, out float left)
+            if (!TryParseValue(text, tokens, ref i, type, viewport, out float left)
                 || !TryParseComparison(text, tokens, ref i, out int comparison, out bool orEqual)
                 || i != nameIndex)
             {
@@ -464,7 +571,7 @@ internal static class SvgCssMediaQuery
             // Both comparisons of "a < name < b" must point the same way, and neither may be "=".
             if (!TryParseComparison(text, tokens, ref i, out int second, out bool secondOrEqual)
                 || comparison == 0 || second != comparison
-                || !TryParseValue(text, tokens, ref i, isRatio, viewport, out float right) || i != tokens.Length)
+                || !TryParseValue(text, tokens, ref i, type, viewport, out float right) || i != tokens.Length)
             {
                 return Result.Unknown;
             }
@@ -474,7 +581,7 @@ internal static class SvgCssMediaQuery
 
         i = 1;
         if (!TryParseComparison(text, tokens, ref i, out int op, out bool opOrEqual)
-            || !TryParseValue(text, tokens, ref i, isRatio, viewport, out float value) || i != tokens.Length)
+            || !TryParseValue(text, tokens, ref i, type, viewport, out float value) || i != tokens.Length)
         {
             return Result.Unknown;
         }
@@ -542,50 +649,79 @@ internal static class SvgCssMediaQuery
     }
 
     /// <summary>
-    /// Gets the value of a media feature for the viewport.
+    /// Gets the value of a discrete media feature, whose value is a keyword, as the Chromium oracle reports it when it
+    /// renders an SVG document as an image: a screen with the light color scheme, no preference for motion, contrast,
+    /// or transparency, the sRGB gamut and a standard dynamic range, no hover and no pointer, no scripting, fast updates,
+    /// no forced colors, the browser display mode, a scrolling overflow, and a continuous device posture.
     /// </summary>
-    /// <param name="name">The feature name without prefix.</param>
-    /// <param name="viewport">The viewport size.</param>
-    /// <param name="value">The value: a length in pixels, or a ratio.</param>
-    /// <param name="isRatio">Whether the feature takes a ratio.</param>
-    /// <returns><see langword="true"/> for a known feature; otherwise, <see langword="false"/>.</returns>
-    private static bool TryGetFeature(ReadOnlySpan<char> name, SizeF viewport, out float value, out bool isRatio)
+    /// <remarks>
+    /// <c>inverted-colors</c> and <c>prefers-reduced-data</c> are not here: Chromium does not know them, so a query on
+    /// them is unknown there too.
+    /// </remarks>
+    /// <param name="name">The feature name.</param>
+    /// <param name="current">When this method returns <see langword="true"/>, contains the value of the feature.</param>
+    /// <param name="values">When this method returns <see langword="true"/>, contains the keywords of the feature.</param>
+    /// <returns><see langword="true"/> for a known discrete feature; otherwise, <see langword="false"/>.</returns>
+    private static bool TryGetDiscreteFeature(ReadOnlySpan<char> name, out string current, out string[] values)
     {
-        isRatio = false;
-        if (Ascii.EqualsIgnoreCase(name, "width"))
+        foreach ((string feature, string value, string[] keywords) in DiscreteFeatures)
         {
-            value = viewport.Width;
-            return true;
+            if (Ascii.EqualsIgnoreCase(name, feature))
+            {
+                current = value;
+                values = keywords;
+                return true;
+            }
         }
 
-        if (Ascii.EqualsIgnoreCase(name, "height"))
-        {
-            value = viewport.Height;
-            return true;
-        }
-
-        if (Ascii.EqualsIgnoreCase(name, "aspect-ratio"))
-        {
-            isRatio = true;
-            value = viewport.Height > 0F ? viewport.Width / viewport.Height : 0F;
-            return true;
-        }
-
-        value = 0F;
+        current = string.Empty;
+        values = [];
         return false;
     }
 
     /// <summary>
-    /// Parses a feature value: a length, or a ratio such as <c>16/9</c> for a ratio feature.
+    /// Gets the value of a numeric media feature for the viewport. Besides the size of the viewport, the values are those
+    /// of the Chromium oracle when it renders an SVG document as an image: a resolution of 1 dppx, no color bits, no
+    /// color map, no monochrome bits, a bitmap device (<c>grid</c> 0), and one viewport segment on each axis.
+    /// </summary>
+    /// <param name="name">The feature name without prefix.</param>
+    /// <param name="viewport">The viewport size.</param>
+    /// <param name="value">The value: a length in pixels, a ratio, a resolution in dppx, or an integer.</param>
+    /// <param name="type">The type of the values that the feature takes.</param>
+    /// <returns><see langword="true"/> for a known feature; otherwise, <see langword="false"/>.</returns>
+    private static bool TryGetFeature(ReadOnlySpan<char> name, SizeF viewport, out float value, out FeatureType type)
+    {
+        (value, type) = name switch
+        {
+            _ when Ascii.EqualsIgnoreCase(name, "width") => (viewport.Width, FeatureType.Length),
+            _ when Ascii.EqualsIgnoreCase(name, "height") => (viewport.Height, FeatureType.Length),
+            _ when Ascii.EqualsIgnoreCase(name, "aspect-ratio") => (viewport.Height > 0F ? viewport.Width / viewport.Height : 0F, FeatureType.Ratio),
+            _ when Ascii.EqualsIgnoreCase(name, "resolution") => (1F, FeatureType.Resolution),
+            _ when Ascii.EqualsIgnoreCase(name, "color") => (0F, FeatureType.Integer),
+            _ when Ascii.EqualsIgnoreCase(name, "color-index") => (0F, FeatureType.Integer),
+            _ when Ascii.EqualsIgnoreCase(name, "monochrome") => (0F, FeatureType.Integer),
+            _ when Ascii.EqualsIgnoreCase(name, "horizontal-viewport-segments") => (1F, FeatureType.Integer),
+            _ when Ascii.EqualsIgnoreCase(name, "vertical-viewport-segments") => (1F, FeatureType.Integer),
+            _ when Ascii.EqualsIgnoreCase(name, "grid") => (0F, FeatureType.Grid),
+            _ => (0F, FeatureType.None),
+        };
+
+        return type != FeatureType.None;
+    }
+
+    /// <summary>
+    /// Parses a feature value: a length, a ratio such as <c>16/9</c>, a resolution, or an integer, as the type of the
+    /// feature asks. A length, the parts of a ratio, and an integer may be math functions, which Chromium evaluates; a
+    /// math function with a percentage is invalid, because a media feature has no size that a percentage could refer to.
     /// </summary>
     /// <param name="text">The source text.</param>
     /// <param name="tokens">The tokens.</param>
     /// <param name="i">The token index; advanced past the value.</param>
-    /// <param name="isRatio">Whether a ratio is expected.</param>
+    /// <param name="type">The type of the feature.</param>
     /// <param name="viewport">The viewport size, which the viewport units refer to.</param>
-    /// <param name="value">The value in pixels, or the ratio.</param>
+    /// <param name="value">The value in pixels, the ratio, the resolution in dppx, or the integer.</param>
     /// <returns><see langword="true"/> if a value was read; otherwise, <see langword="false"/>.</returns>
-    private static bool TryParseValue(ReadOnlySpan<char> text, ReadOnlySpan<SvgCssToken> tokens, ref int i, bool isRatio, SizeF viewport, out float value)
+    private static bool TryParseValue(ReadOnlySpan<char> text, ReadOnlySpan<SvgCssToken> tokens, ref int i, FeatureType type, SizeF viewport, out float value)
     {
         value = 0F;
         if (i >= tokens.Length)
@@ -594,27 +730,94 @@ internal static class SvgCssMediaQuery
         }
 
         SvgCssToken token = tokens[i];
-        if (isRatio)
+        if (type == FeatureType.Ratio)
         {
-            if (token.Kind != SvgCssTokenKind.Number || !SvgNumberParser.TryParseNumber(token.GetRawValue(text), out float numerator) || numerator < 0F)
+            if (!TryParseNumber(text, tokens, ref i, out float numerator) || numerator < 0F)
             {
                 return false;
             }
 
-            i++;
             value = numerator;
-            if (i + 1 < tokens.Length && tokens[i].IsDelimiter(text, '/') && tokens[i + 1].Kind == SvgCssTokenKind.Number)
+            if (i + 1 < tokens.Length && tokens[i].IsDelimiter(text, '/'))
             {
-                if (!SvgNumberParser.TryParseNumber(tokens[i + 1].GetRawValue(text), out float denominator) || denominator < 0F)
+                int next = i + 1;
+                if (!TryParseNumber(text, tokens, ref next, out float denominator) || denominator < 0F)
                 {
                     return false;
                 }
 
                 value = denominator == 0F ? float.PositiveInfinity : numerator / denominator;
-                i += 2;
+                i = next;
             }
 
             return true;
+        }
+
+        if (type is FeatureType.Integer or FeatureType.Grid)
+        {
+            // An integer; a math function rounds to the nearest integer, as CSS Values 4 does for an integer context.
+            if (!TryParseNumber(text, tokens, ref i, out float number) || (token.Kind == SvgCssTokenKind.Number && number != MathF.Floor(number)))
+            {
+                return false;
+            }
+
+            value = MathF.Round(number, MidpointRounding.AwayFromZero);
+            return true;
+        }
+
+        if (type == FeatureType.Resolution)
+        {
+            // dppx and its alias x, dpi, and dpcm; a bare number is not a resolution. Math functions of resolutions are
+            // not supported.
+            if (token.Kind != SvgCssTokenKind.Dimension
+                || token.HasEscape
+                || !SvgNumberParser.TryParseNumber(text[token.Start..token.ValueStart], out float amount))
+            {
+                return false;
+            }
+
+            ReadOnlySpan<char> unit = token.GetRawValue(text);
+            float scale = Ascii.EqualsIgnoreCase(unit, "dppx") || Ascii.EqualsIgnoreCase(unit, "x") ? 1F
+                : Ascii.EqualsIgnoreCase(unit, "dpi") ? 1F / 96F
+                : Ascii.EqualsIgnoreCase(unit, "dpcm") ? 2.54F / 96F
+                : 0F;
+            if (scale == 0F || amount < 0F)
+            {
+                return false;
+            }
+
+            value = amount * scale;
+            i++;
+            return true;
+        }
+
+        SvgUnitBasis basis = new(96F, SvgUnitBasis.InitialFontSize, viewport);
+        if (token.Kind == SvgCssTokenKind.Function)
+        {
+            // A math function of the length type.
+            int close = FindClose(tokens, i);
+            if (close < 0
+                || !SvgCalc.TryRead(text[token.Start..tokens[close].End], default, out SvgCalcResult result, out int read)
+                || read != tokens[close].End - token.Start)
+            {
+                return false;
+            }
+
+            if (result.Kind == SvgCalcKind.Length)
+            {
+                value = SvgUnits.ToPixels(new SvgLength((float)result.Value, result.Unit), SvgUnitBasis.InitialFontSize, basis);
+            }
+            else if (result.Kind == SvgCalcKind.Mixed && !result.Expression!.HasPercentage)
+            {
+                value = result.Expression.Evaluate(0F, SvgUnitBasis.InitialFontSize, basis);
+            }
+            else
+            {
+                return false;
+            }
+
+            i = close + 1;
+            return float.IsFinite(value);
         }
 
         // A length; a bare number is allowed only for zero.
@@ -637,9 +840,72 @@ internal static class SvgCssMediaQuery
         }
 
         // Relative units use the initial font size; viewport units use the viewport itself.
-        value = SvgUnits.ToPixels(length, SvgUnitBasis.InitialFontSize, new SvgUnitBasis(96F, SvgUnitBasis.InitialFontSize, viewport));
+        value = SvgUnits.ToPixels(length, SvgUnitBasis.InitialFontSize, basis);
         i++;
         return true;
+    }
+
+    /// <summary>
+    /// Parses a number token or a math function of the number type.
+    /// </summary>
+    /// <param name="text">The source text.</param>
+    /// <param name="tokens">The tokens.</param>
+    /// <param name="i">The token index; advanced past the number.</param>
+    /// <param name="value">When this method returns <see langword="true"/>, contains the number.</param>
+    /// <returns><see langword="true"/> if a number was read; otherwise, <see langword="false"/>.</returns>
+    private static bool TryParseNumber(ReadOnlySpan<char> text, ReadOnlySpan<SvgCssToken> tokens, ref int i, out float value)
+    {
+        value = 0F;
+        if (i >= tokens.Length)
+        {
+            return false;
+        }
+
+        SvgCssToken token = tokens[i];
+        if (token.Kind == SvgCssTokenKind.Number)
+        {
+            if (!SvgNumberParser.TryParseNumber(token.GetRawValue(text), out value))
+            {
+                return false;
+            }
+
+            i++;
+            return true;
+        }
+
+        int close = token.Kind == SvgCssTokenKind.Function ? FindClose(tokens, i) : -1;
+        if (close < 0 || !SvgCalc.TryParseNumber(text[token.Start..tokens[close].End], out value) || !float.IsFinite(value))
+        {
+            return false;
+        }
+
+        i = close + 1;
+        return true;
+    }
+
+    /// <summary>
+    /// Returns the index of the closing parenthesis of a function or parenthesis token.
+    /// </summary>
+    /// <param name="tokens">The tokens.</param>
+    /// <param name="open">The index of the opening token.</param>
+    /// <returns>The index, or -1 when the block is not closed.</returns>
+    private static int FindClose(ReadOnlySpan<SvgCssToken> tokens, int open)
+    {
+        int level = 0;
+        for (int t = open; t < tokens.Length; t++)
+        {
+            SvgCssTokenKind kind = tokens[t].Kind;
+            if (kind is SvgCssTokenKind.OpenParenthesis or SvgCssTokenKind.Function)
+            {
+                level++;
+            }
+            else if (kind == SvgCssTokenKind.CloseParenthesis && --level == 0)
+            {
+                return t;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>

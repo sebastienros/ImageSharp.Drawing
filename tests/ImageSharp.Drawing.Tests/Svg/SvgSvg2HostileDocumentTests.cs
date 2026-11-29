@@ -68,6 +68,17 @@ public class SvgSvg2HostileDocumentTests
         SvgGrowth.AssertLinear(small, large, (400D + 5_000D) / (20D + 5_000D));
     }
 
+    [Fact]
+    public void FillBoxTransformsOfNestedGroups_LoadInLinearTimeInTheDepth()
+    {
+        // The walk asks for the box of each group whose transform-box is fill-box, and the box of a group is the box of
+        // everything below it. Without the kept boxes of groups, groups nested to the depth N around M shapes visit N
+        // times M descendants; eighty times the depth around the same shapes is about 8% more elements.
+        TimeSpan small = SvgGrowth.MeasureWarm(this.output, "5 levels, 5,000 leaves", () => Load(NestedFillBoxDocument(5, 5_000)));
+        TimeSpan large = SvgGrowth.Measure(this.output, "400 levels, 5,000 leaves", () => Load(NestedFillBoxDocument(400, 5_000)));
+        SvgGrowth.AssertLinear(small, large, (400D + 5_000D) / (5D + 5_000D));
+    }
+
     [Theory]
     [InlineData("0")]
     [InlineData("-1")]
@@ -151,6 +162,27 @@ public class SvgSvg2HostileDocumentTests
         }
 
         return builder.Append(" Z')\"/></svg>").ToString();
+    }
+
+    internal static string NestedFillBoxDocument(int depth, int leaves)
+    {
+        StringBuilder builder = new(SvgOpen);
+        for (int i = 0; i < depth; i++)
+        {
+            builder.Append("<g transform=\"rotate(0.01)\" style=\"transform-box: fill-box; transform-origin: center\">");
+        }
+
+        for (int i = 0; i < leaves; i++)
+        {
+            builder.Append(CultureInfo.InvariantCulture, $"<rect x=\"{i % 190}\" y=\"{i % 170}\" width=\"10\" height=\"30\" fill=\"green\"/>");
+        }
+
+        for (int i = 0; i < depth; i++)
+        {
+            builder.Append("</g>");
+        }
+
+        return builder.Append("</svg>").ToString();
     }
 
     internal static string NestedStrokeBoxDocument(int depth, int leaves)

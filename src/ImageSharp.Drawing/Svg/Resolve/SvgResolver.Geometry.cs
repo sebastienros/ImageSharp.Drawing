@@ -227,6 +227,18 @@ internal sealed partial class SvgResolver
     /// The stroke bounding box is the object bounding box grown by half the stroke width on each side when the element has
     /// a stroke; joins and caps that reach further are not included.
     /// </para>
+    /// <para>
+    /// For a nested <c>svg</c> and a <c>symbol</c>, the box is the box of the content in the coordinate system of the
+    /// content, inside the view box and the <c>x</c> and <c>y</c> of the viewport, as the Chromium oracle draws it; its
+    /// numbers then apply in the user space of the element. A <c>use</c> element that references the viewport sizes it,
+    /// so percentages in the content take that size in every walk.
+    /// </para>
+    /// <para>
+    /// A box that this method computes itself is asked for with the style key and the depth of the element, so a group
+    /// takes the box that the box query of an ancestor kept for it (<see cref="TryGetGroupBoundingBox"/>): without the key,
+    /// the walk would compute the box of every nested group with <c>fill-box</c> again, at a cost of the descendants
+    /// times the depth.
+    /// </para>
     /// </remarks>
     /// <param name="index">The element index.</param>
     /// <param name="style">The computed style of the element.</param>
@@ -235,9 +247,22 @@ internal sealed partial class SvgResolver
     /// The object bounding box of the element in its user space when the caller has computed it, or
     /// <see langword="null"/> to compute it here when <c>transform-box</c> refers to it.
     /// </param>
+    /// <param name="depth">The depth of the element in the walk, for the kept boxes of groups; 0 outside a walk.</param>
+    /// <param name="styleKey">The key of <paramref name="style"/>, or 0 when it has none.</param>
+    /// <param name="useWidth">The <c>width</c> of the <c>use</c> element that references a viewport element, or unspecified.</param>
+    /// <param name="useHeight">The <c>height</c> of the <c>use</c> element that references a viewport element, or unspecified.</param>
     /// <param name="transform">When this method returns <see langword="true"/>, contains the transform about the origin.</param>
     /// <returns><see langword="true"/> if the element has a transform; otherwise, <see langword="false"/>.</returns>
-    private bool TryGetStyledLocalTransform(int index, in SvgComputedStyle style, SizeF referenceBox, RectangleF? objectBox, out Matrix3x2 transform)
+    private bool TryGetStyledLocalTransform(
+        int index,
+        in SvgComputedStyle style,
+        SizeF referenceBox,
+        RectangleF? objectBox,
+        int depth,
+        int styleKey,
+        SvgLength useWidth,
+        SvgLength useHeight,
+        out Matrix3x2 transform)
     {
         SvgGeometryStyle geometry = style.Geometry;
         SvgCssTransform? css = geometry.CssTransform;
@@ -264,13 +289,17 @@ internal sealed partial class SvgResolver
             // A box walk passes the box of the element that it has computed. Asking for it again here would make the
             // walk visit the descendants of the element twice at every level of nesting.
             bool found = true;
-            if (objectBox is RectangleF known)
+            SvgResolveContext boxContext = new(in style, Matrix3x2.Identity, referenceBox, depth, styleKey);
+            if (this.tree[index].Kind is SvgElementKind.Svg or SvgElementKind.Symbol)
+            {
+                found = this.TryGetViewportContentBox(index, in boxContext, objectBox, useWidth, useHeight, out box);
+            }
+            else if (objectBox is RectangleF known)
             {
                 box = known;
             }
             else
             {
-                SvgResolveContext boxContext = new(in style, Matrix3x2.Identity, referenceBox, 0);
                 found = this.TryGetObjectBoundingBox(index, in boxContext, out box);
             }
 
@@ -296,5 +325,49 @@ internal sealed partial class SvgResolver
             box.Y + SvgUnits.ToUser(geometry.TransformOriginY, box.Height, style.FontSize, units, 0F));
         transform = SvgComputedStyle.ApplyTransformOrigin(transform, origin);
         return true;
+    }
+
+    /// <summary>
+    /// Returns the box of the content of a nested <c>svg</c> or a <c>symbol</c> in the coordinate system of the content,
+    /// the reference box of its <c>transform-box</c>.
+    /// </summary>
+    /// <remarks>
+    /// The viewport transform is a scale and a translation, so the box of the content maps exactly to the object bounding
+    /// box in the user space of the element and back. A box walk passes that box, and its inverse mapping gives the box of
+    /// the content without visiting the descendants again.
+    /// </remarks>
+    /// <param name="index">The element index.</param>
+    /// <param name="context">The context of the element, with the viewport of its parent.</param>
+    /// <param name="objectBox">The object bounding box of the element in its user space, sized as the viewport of the walk, or <see langword="null"/>.</param>
+    /// <param name="useWidth">The <c>width</c> of the referencing <c>use</c> element, or unspecified.</param>
+    /// <param name="useHeight">The <c>height</c> of the referencing <c>use</c> element, or unspecified.</param>
+    /// <param name="box">When this method returns <see langword="true"/>, contains the box.</param>
+    /// <returns><see langword="true"/> if the viewport renders and its content has a box; otherwise, <see langword="false"/>.</returns>
+    private bool TryGetViewportContentBox(
+        int index,
+        in SvgResolveContext context,
+        RectangleF? objectBox,
+        SvgLength useWidth,
+        SvgLength useHeight,
+        out RectangleF box)
+    {
+        box = default;
+        if (!this.TryGetViewportTransform(index, in context, useWidth, useHeight, out Matrix3x2 content, out SizeF contentViewport, out _))
+        {
+            return false;
+        }
+
+        if (objectBox is RectangleF known)
+        {
+            if (!Matrix3x2.Invert(content, out Matrix3x2 inverse))
+            {
+                return false;
+            }
+
+            box = TransformBounds(known, inverse);
+            return true;
+        }
+
+        return this.TryGetChildrenBoundingBox(index, in context, Matrix3x2.Identity, contentViewport, out box);
     }
 }

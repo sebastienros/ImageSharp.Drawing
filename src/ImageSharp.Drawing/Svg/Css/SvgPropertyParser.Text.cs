@@ -415,7 +415,8 @@ internal sealed partial class SvgPropertyParser
             case SvgPropertyId.LetterSpacing:
             case SvgPropertyId.WordSpacing:
                 SvgLength spacing = default;
-                if (!source.Equals("normal", StringComparison.OrdinalIgnoreCase) && !SvgLength.TryParse(source, out spacing))
+                if (!source.Equals("normal", StringComparison.OrdinalIgnoreCase)
+                    && (!SvgLength.TryParse(source, out spacing) || this.IsUnitlessInCss(spacing)))
                 {
                     return false;
                 }

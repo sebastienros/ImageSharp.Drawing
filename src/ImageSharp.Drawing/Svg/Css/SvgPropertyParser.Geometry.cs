@@ -33,7 +33,7 @@ internal sealed partial class SvgPropertyParser
     /// <param name="source">The trimmed value, which is not a CSS-wide keyword.</param>
     /// <param name="style">The style that receives the value.</param>
     /// <returns><see langword="true"/> if the value is valid; otherwise, <see langword="false"/>.</returns>
-    private static bool TryParseGeometry(SvgPropertyId property, ReadOnlySpan<char> source, ref SvgSpecifiedStyle style)
+    private bool TryParseGeometry(SvgPropertyId property, ReadOnlySpan<char> source, ref SvgSpecifiedStyle style)
     {
         // Parse first and create the geometry values only for a valid value, so an invalid declaration allocates nothing.
         switch (property)
@@ -61,9 +61,16 @@ internal sealed partial class SvgPropertyParser
             case SvgPropertyId.Height:
             case SvgPropertyId.Rx:
             case SvgPropertyId.Ry:
-                // auto is stored as an unspecified length.
+                // auto is stored as an unspecified length. width and height are properties that CSS defines, so a number
+                // other than zero needs a unit in a style sheet (IsUnitlessInCss); the geometry properties reach this
+                // method only from CSS, because their attributes are not the property. rx and ry are SVG properties.
                 SvgLength size = default;
                 if (!source.Equals("auto", StringComparison.OrdinalIgnoreCase) && !SvgLength.TryParseNonNegative(source, out size))
+                {
+                    return false;
+                }
+
+                if (property is SvgPropertyId.Width or SvgPropertyId.Height && this.IsUnitlessInCss(size))
                 {
                     return false;
                 }

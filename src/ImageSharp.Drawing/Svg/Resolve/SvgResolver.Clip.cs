@@ -13,8 +13,10 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// <para>
 /// The clip region of a <c>clipPath</c> is the union of the fill regions of its children, each with its own
 /// <c>clip-rule</c> and transform, intersected with the clip of each child and with the clip of the <c>clipPath</c>
-/// itself. Only shapes, and <c>use</c> elements that reference a shape directly, add geometry; fill, stroke, opacity,
-/// and masks of the children do not matter, and hidden children add nothing.
+/// itself. The shape that a <c>use</c> child references keeps its own clip as well, in its own user space, so such a
+/// child is intersected with the clip of the <c>use</c> element and with the clip of the shape, as in Chromium. Only
+/// shapes, and <c>use</c> elements that reference a shape directly, add geometry; fill, stroke, opacity, and masks of
+/// the children do not matter, and hidden children add nothing.
 /// </para>
 /// <para>
 /// A canvas clip combines the paths of one call with the non-zero rule and intersects successive calls, so it expresses a
@@ -107,29 +109,24 @@ internal sealed partial class SvgResolver
                 continue;
             }
 
-            // A clip-path on a child intersects that child. The geometry of a child clip stays in the list: with a single
-            // child it is part of the intersection, and with several children the result is coverage, which drops it.
-            SvgClipKind childClip = SvgClipKind.None;
-            if (entry.Clip >= 0)
+            // A clip-path on a child intersects that child, and so does a clip-path on the shape that a use child
+            // references. The geometry of a child clip stays in the list: with a single child it is part of the
+            // intersection, and with several children the result is coverage, which drops it.
+            SvgClipKind childClip = this.ClassifyChildClip(entry.Own, geometry);
+            if (childClip == SvgClipKind.Empty)
             {
-                childClip = this.ClassifyClip(entry.Clip, entry.Target, geometry);
-                if (childClip == SvgClipKind.Empty)
-                {
-                    continue;
-                }
+                continue;
             }
-            else if (entry.Shape is not null)
+
+            SvgClipKind referencedClip = this.ClassifyChildClip(entry.Referenced, geometry);
+            if (referencedClip == SvgClipKind.Empty)
             {
-                childClip = this.ClassifyClipShape(entry.Shape, entry.ShapeBox, entry.FontSize, entry.Text, entry.Target.Transform, geometry, out _);
-                if (childClip == SvgClipKind.Empty)
-                {
-                    continue;
-                }
+                continue;
             }
 
             single = entry;
             count++;
-            simple &= childClip != SvgClipKind.Coverage && entry.RuleIndependent;
+            simple &= childClip != SvgClipKind.Coverage && referencedClip != SvgClipKind.Coverage && entry.RuleIndependent;
         }
 
         // A clipPath without a child that adds geometry clips everything.
@@ -205,11 +202,16 @@ internal sealed partial class SvgResolver
                         continue;
                     }
 
-                    SvgClipScope childScope = entry.Shape is not null
-                        ? this.BeginShapeClipScope(entry.Shape, entry.ShapeBox, entry.FontSize, entry.Text, entry.Target)
-                        : this.BeginClipScope(entry.Clip, entry.Target);
+                    SvgClipScope childScope = this.BeginChildClipScope(entry.Own);
                     if (childScope.Kind == SvgClipKind.Empty)
                     {
+                        continue;
+                    }
+
+                    SvgClipScope referencedScope = this.BeginChildClipScope(entry.Referenced);
+                    if (referencedScope.Kind == SvgClipKind.Empty)
+                    {
+                        this.EndClipScope(in childScope);
                         continue;
                     }
 
@@ -228,6 +230,7 @@ internal sealed partial class SvgResolver
                         Bounds = TransformBounds(entry.Path.Bounds, entry.Transform),
                     });
 
+                    this.EndClipScope(in referencedScope);
                     this.EndClipScope(in childScope);
                 }
 
@@ -422,18 +425,13 @@ internal sealed partial class SvgResolver
             return false;
         }
 
-        // A basic shape in the clip-path of the child refers to a box of the child in its user space, before the path is
-        // closed below, which would change the stroke outline of an open path.
-        SvgClipShape? clipShape = style.ClipPath.Shape;
-        RectangleF? shapeBox = null;
-        if (clipShape is not null)
-        {
-            RectangleF fillBox = TransformBounds(path.Bounds, shapeTransform);
-            RectangleF? strokeBox = UsesStrokeBox(clipShape.Box) && !isText
-                ? TransformBounds(GetStrokeBounds(path, in shapeStyle, this.GetStrokeWidth(in shapeStyle, viewport)), shapeTransform)
-                : fillBox;
-            shapeBox = SelectClipShapeBox(clipShape.Box, fillBox, strokeBox, viewport);
-        }
+        // The clip-path of the child applies in the user space of the child. For a use element the shape that it references
+        // keeps its own clip-path too, in the user space of the shape, as a shape child does: Chromium intersects both.
+        // The boxes are taken before the path is closed below, which would change the stroke outline of an open path.
+        ChildClip own = this.CreateChildClip(in style, path, in shapeStyle, shapeTransform, user, viewport, target.Depth + 1, isText);
+        ChildClip referenced = kind == SvgElementKind.Use
+            ? this.CreateChildClip(in shapeStyle, path, in shapeStyle, Matrix3x2.Identity, shapeTransform * user, viewport, target.Depth + 2, isText)
+            : new ChildClip { Clip = -1 };
 
         // The clip region is the fill region, which closes every open subpath. A canvas clip does not close an open path
         // itself, so the geometry clip takes the closed form; the coverage fill closes it too.
@@ -449,16 +447,87 @@ internal sealed partial class SvgResolver
 
             // The outline of a basic shape is one simple contour, which every fill rule fills the same.
             RuleIndependent = !evenOdd || shapeKind is SvgElementKind.Rect or SvgElementKind.Circle or SvgElementKind.Ellipse,
+            Own = own,
+            Referenced = referenced,
+        };
+
+        return true;
+    }
+
+    /// <summary>
+    /// Returns the <c>clip-path</c> of one element of the content of a <c>clipPath</c>: a child, or the shape that a
+    /// <c>use</c> child references.
+    /// </summary>
+    /// <param name="style">The computed style of the element whose <c>clip-path</c> applies.</param>
+    /// <param name="path">The geometry of the shape, in the user space of the shape, not yet closed.</param>
+    /// <param name="shapeStyle">The computed style of the shape, for its stroke box.</param>
+    /// <param name="shapeTransform">The transform from the user space of the shape to the user space of the element.</param>
+    /// <param name="user">The transform from the user space of the element to document user space.</param>
+    /// <param name="viewport">The viewport.</param>
+    /// <param name="depth">The depth of the element as a clip target.</param>
+    /// <param name="isText">Whether the shape is text, which has no stroke box here.</param>
+    /// <returns>The clip, with <see cref="ChildClip.Clip"/> -1 and no shape when the element has none.</returns>
+    private ChildClip CreateChildClip(
+        in SvgComputedStyle style,
+        IPath path,
+        in SvgComputedStyle shapeStyle,
+        Matrix3x2 shapeTransform,
+        Matrix3x2 user,
+        SizeF viewport,
+        int depth,
+        bool isText)
+    {
+        // A basic shape refers to a box of the element in its user space.
+        RectangleF fillBox = TransformBounds(path.Bounds, shapeTransform);
+        SvgClipShape? clipShape = style.ClipPath.Shape;
+        RectangleF? shapeBox = null;
+        if (clipShape is not null)
+        {
+            RectangleF? strokeBox = UsesStrokeBox(clipShape.Box) && !isText
+                ? TransformBounds(GetStrokeBounds(path, in shapeStyle, this.GetStrokeWidth(in shapeStyle, viewport)), shapeTransform)
+                : fillBox;
+            shapeBox = SelectClipShapeBox(clipShape.Box, fillBox, strokeBox, viewport);
+        }
+
+        return new ChildClip
+        {
             Clip = this.GetReference(style.ClipPath, SvgElementKind.ClipPath),
             Shape = clipShape,
             ShapeBox = shapeBox,
             FontSize = style.FontSize,
             Text = style.Text,
-            Target = new SvgClipTarget(user, viewport, TransformBounds(path.Bounds, shapeTransform), target.Depth + 1),
+            Target = new SvgClipTarget(user, viewport, fillBox, depth),
         };
-
-        return true;
     }
+
+    /// <summary>
+    /// Classifies the <c>clip-path</c> of one element of the content of a <c>clipPath</c>, and appends its geometry as
+    /// <see cref="ClassifyClip"/> does.
+    /// </summary>
+    /// <param name="clip">The clip of the element.</param>
+    /// <param name="geometry">The list that receives the geometry.</param>
+    /// <returns>The classification; <see cref="SvgClipKind.None"/> when the element has no clip.</returns>
+    private SvgClipKind ClassifyChildClip(in ChildClip clip, List<(IPath Path, Matrix3x2 Transform)> geometry)
+    {
+        if (clip.Clip >= 0)
+        {
+            return this.ClassifyClip(clip.Clip, clip.Target, geometry);
+        }
+
+        return clip.Shape is not null
+            ? this.ClassifyClipShape(clip.Shape, clip.ShapeBox, clip.FontSize, clip.Text, clip.Target.Transform, geometry, out _)
+            : SvgClipKind.None;
+    }
+
+    /// <summary>
+    /// Opens the <c>clip-path</c> of one element of the content of a <c>clipPath</c> around its coverage fill.
+    /// </summary>
+    /// <param name="clip">The clip of the element.</param>
+    /// <returns>The scope to close with <see cref="EndClipScope(in SvgClipScope)"/>.</returns>
+    private SvgClipScope BeginChildClipScope(in ChildClip clip)
+        => clip.Shape is not null
+            ? this.BeginShapeClipScope(clip.Shape, clip.ShapeBox, clip.FontSize, clip.Text, clip.Target)
+            : this.BeginClipScope(clip.Clip, clip.Target);
 
     /// <summary>
     /// Returns whether an element kind is a basic shape or a path.
@@ -500,32 +569,51 @@ internal sealed partial class SvgResolver
         public bool RuleIndependent { readonly get; set; }
 
         /// <summary>
-        /// Gets or sets the <c>clipPath</c> that clips the child, or -1.
+        /// Gets or sets the <c>clip-path</c> of the child.
+        /// </summary>
+        public ChildClip Own { readonly get; set; }
+
+        /// <summary>
+        /// Gets or sets the <c>clip-path</c> of the shape that a <c>use</c> child references; for a shape child it has
+        /// no clip.
+        /// </summary>
+        public ChildClip Referenced { readonly get; set; }
+    }
+
+    /// <summary>
+    /// The <c>clip-path</c> of one element of the content of a <c>clipPath</c>, which intersects the geometry of the
+    /// element.
+    /// </summary>
+    private struct ChildClip
+    {
+        /// <summary>
+        /// Gets or sets the <c>clipPath</c> that clips the element, or -1.
         /// </summary>
         public int Clip { readonly get; set; }
 
         /// <summary>
-        /// Gets or sets the CSS basic shape of the <c>clip-path</c> of the child, or <see langword="null"/>.
+        /// Gets or sets the CSS basic shape of the <c>clip-path</c> of the element, or <see langword="null"/>.
         /// </summary>
         public SvgClipShape? Shape { readonly get; set; }
 
         /// <summary>
-        /// Gets or sets the reference box of <see cref="Shape"/> in the user space of the child.
+        /// Gets or sets the reference box of <see cref="Shape"/> in the user space of the element.
         /// </summary>
         public RectangleF? ShapeBox { readonly get; set; }
 
         /// <summary>
-        /// Gets or sets the computed font size of the child, for font-relative lengths of <see cref="Shape"/>.
+        /// Gets or sets the computed font size of the element, for font-relative lengths of <see cref="Shape"/>.
         /// </summary>
         public float FontSize { readonly get; set; }
 
         /// <summary>
-        /// Gets or sets the computed text style of the child, whose font <c>ch</c> lengths of <see cref="Shape"/> refer to.
+        /// Gets or sets the computed text style of the element, whose font <c>ch</c> lengths of <see cref="Shape"/> refer
+        /// to.
         /// </summary>
         public SvgTextStyle Text { readonly get; set; }
 
         /// <summary>
-        /// Gets or sets the child as the target of its own clip: its user space and its bounding box.
+        /// Gets or sets the element as the target of its own clip: its user space and its bounding box.
         /// </summary>
         public SvgClipTarget Target { readonly get; set; }
     }

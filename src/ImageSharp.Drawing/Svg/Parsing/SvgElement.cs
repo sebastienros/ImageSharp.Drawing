@@ -71,4 +71,12 @@ internal struct SvgElement
     /// the padding of the struct, so elements without conditions cost nothing extra.
     /// </summary>
     public bool HasConditionalAttributes { readonly get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a geometry attribute of a <c>rect</c>, <c>circle</c>, <c>ellipse</c>, or
+    /// <c>line</c> uses <c>ch</c> or a math function, which can contain <c>ch</c>. Such a length refers to the font of each
+    /// instance, which the font size alone does not name, so the resolve does not share the geometry between instances.
+    /// The flag fits in the padding of the struct, as <see cref="HasConditionalAttributes"/> does.
+    /// </summary>
+    public bool HasFontGeometry { readonly get; set; }
 }

@@ -109,6 +109,43 @@ public class SvgCompositingTests
         Assert.Equal(nodes[0].Bounds, nodes[2].Bounds);
     }
 
+    // A use child of a clipPath adds the shape that it references, clipped by the clip-path of that shape in the user space
+    // of the shape, and by the clip-path of the use, as a shape child keeps its own clip-path. The counts of covered pixels
+    // of a 40 x 40 square are those of the Chromium oracle; the clip of the shape was dropped, which covered the whole shape.
+    [Theory]
+    [InlineData("<rect id=\"r\" width=\"40\" height=\"40\" clip-path=\"url(#left)\"/>", "<use href=\"#r\"/>", 800)]
+    [InlineData("<rect id=\"r\" width=\"40\" height=\"40\" clip-path=\"url(#left)\"/>", "<use href=\"#r\" clip-path=\"url(#top)\"/>", 400)]
+    [InlineData("<rect id=\"r\" width=\"40\" height=\"40\" style=\"clip-path: inset(0 20px 0 0)\"/>", "<use href=\"#r\"/>", 800)]
+    [InlineData("<rect id=\"r\" width=\"20\" height=\"20\" clip-path=\"url(#narrow)\"/>", "<use href=\"#r\" x=\"10\" y=\"10\"/>", 200)]
+    [InlineData("<rect id=\"r\" width=\"40\" height=\"40\" clip-path=\"url(#left)\"/>", "<use href=\"#r\"/><rect y=\"30\" width=\"40\" height=\"10\"/>", 1000)]
+    [InlineData("<rect id=\"r\" x=\"10\" width=\"20\" height=\"40\" clip-path=\"url(#box)\"/>", "<use href=\"#r\"/>", 400)]
+    public void ClipPath_UseChildKeepsTheClipOfItsShape(string shape, string children, int covered)
+    {
+        SvgDocument document = SvgDocument.Parse(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\"><defs>"
+            + "<clipPath id=\"left\"><rect width=\"20\" height=\"40\"/></clipPath>"
+            + "<clipPath id=\"top\"><rect width=\"40\" height=\"20\"/></clipPath>"
+            + "<clipPath id=\"narrow\"><rect width=\"10\" height=\"40\"/></clipPath>"
+            + "<clipPath id=\"box\" clipPathUnits=\"objectBoundingBox\"><rect width=\"0.5\" height=\"1\"/></clipPath>"
+            + shape + "</defs>"
+            + $"<clipPath id=\"a\">{children}</clipPath><rect width=\"40\" height=\"40\" fill=\"green\" clip-path=\"url(#a)\"/></svg>");
+        using Image<Rgba32> image = document.Render<Rgba32>();
+
+        int count = 0;
+        image.ProcessPixelRows(rows =>
+        {
+            for (int y = 0; y < rows.Height; y++)
+            {
+                foreach (Rgba32 pixel in rows.GetRowSpan(y))
+                {
+                    count += pixel.A >= 128 ? 1 : 0;
+                }
+            }
+        });
+
+        Assert.Equal(covered, count);
+    }
+
     // The mask layer has the bounds of the masked layer, cut by the mask region (default -10% to 120% of the box).
     [Fact]
     public void Mask_LayerBoundsAreTheContentCutByTheMaskRegion()
