@@ -178,6 +178,8 @@ public class SvgTransformParserTests
     [InlineData("translate(calc(10px * 10px))")]
     [InlineData("rotate(calc(45deg + 10px))")]
     [InlineData("foo(1px)")]
+    [InlineData("perspective(none x")]
+    [InlineData("perspective(-100px) translateX(10px)")]
     public void TryParseCss_RejectsInvalidValues(string input)
         => Assert.False(SvgCssTransform.TryParse(input, out _));
 

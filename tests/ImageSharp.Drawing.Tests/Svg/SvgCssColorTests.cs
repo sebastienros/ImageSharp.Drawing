@@ -34,6 +34,7 @@ public class SvgCssColorTests
     [InlineData("oklch(0.52 0.18 142.5deg)", 0, 128, 0, 255)]
     [InlineData("oklch(60% 50% 300)", 149, 91, 227, 255)]
     [InlineData("color(srgb 0 0.502 0)", 0, 128, 0, 255)]
+    [InlineData("color( srgb 0 0.502 0 )", 0, 128, 0, 255)]
     [InlineData("color(srgb 50% 25% 0% / 50%)", 128, 64, 0, 128)]
     [InlineData("color(srgb none 0.5 0)", 0, 128, 0, 255)]
     [InlineData("color(srgb-linear 0 0.216 0)", 0, 128, 0, 255)]
@@ -122,12 +123,14 @@ public class SvgCssColorTests
     [InlineData("lch(50 30 30%)")]
     [InlineData("color-mix(in srgb, red)")]
     [InlineData("color-mix(in srgb, red, blue, lime)")]
+    [InlineData("color-mix(in srgb, red, blue,)")]
     [InlineData("color-mix(in srgb, red 120%, blue)")]
     [InlineData("color-mix(in foo, red, blue)")]
     [InlineData("color-mix(in srgb longer hue, red, blue)")]
     [InlineData("rgb(from nothing r g b)")]
     [InlineData("rgb(from red x g b)")]
     [InlineData("light-dark(red)")]
+    [InlineData("light-dark(green, red,)")]
     public void TryParse_RejectsInvalidColorFunctions(string input)
         => Assert.False(SvgColorParser.TryParse(input, null, out _));
 

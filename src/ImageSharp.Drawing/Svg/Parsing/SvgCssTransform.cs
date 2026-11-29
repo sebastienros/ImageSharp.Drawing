@@ -285,12 +285,22 @@ internal sealed class SvgCssTransform
                     return false;
                 }
 
+                // CSS Transforms 2 gives the length of perspective() the range of zero and more, so a plain negative length
+                // is invalid. A math function is clamped to the range instead (CSS Values 4), which the minimum of 1px
+                // covers when the function resolves.
+                if (kind == Kind.Perspective && arguments[count].Value < 0F && !SvgCalc.IsMathFunction(source))
+                {
+                    return false;
+                }
+
                 isStatic &= IsKnownArgument(arguments[count]);
                 count++;
                 source = SvgNumberParser.SkipWhitespace(source[length..]);
             }
 
-            if (source.IsEmpty || !HasValidCount(kind, count, perspectiveNone))
+            // The argument loop ends at the closing parenthesis or at the end of the value. The keyword none skips the
+            // loop, so the parenthesis is tested here for both.
+            if (source.IsEmpty || source[0] != ')' || !HasValidCount(kind, count, perspectiveNone))
             {
                 return false;
             }

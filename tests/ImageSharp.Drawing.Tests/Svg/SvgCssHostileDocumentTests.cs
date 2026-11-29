@@ -87,6 +87,16 @@ public class SvgCssHostileDocumentTests
         SvgGrowth.AssertLinear(small, large, 10);
     }
 
+    [Fact]
+    public void LongDashArray_CostsLinearTime()
+    {
+        // Each entry of the list is tested for a math function. The test must look at the start of the entry only, not
+        // search the rest of the list for a parenthesis.
+        TimeSpan small = this.MeasureWarm("40,000 lengths", () => Load(DashArrayDocument(40_000)));
+        TimeSpan large = this.Measure("400,000 lengths", () => Load(DashArrayDocument(400_000)));
+        SvgGrowth.AssertLinear(small, large, 10);
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(0, true)]
@@ -304,6 +314,14 @@ public class SvgCssHostileDocumentTests
         }
 
         return builder.Append("</svg>").ToString();
+    }
+
+    internal static string DashArrayDocument(int lengths)
+    {
+        StringBuilder builder = new(SvgOpen);
+        builder.Append("<line x2=\"100\" stroke=\"green\" stroke-dasharray=\"");
+        builder.Append(string.Join(' ', Enumerable.Repeat("1", lengths)));
+        return builder.Append("\"/></svg>").ToString();
     }
 
     internal static string NestedColorDocument(int depth)

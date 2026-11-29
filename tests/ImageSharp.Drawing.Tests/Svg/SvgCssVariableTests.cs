@@ -223,6 +223,23 @@ public class SvgCssVariableTests
         Assert.Equal(DescribeNodes(SvgDocument.Parse(SvgOpen + literals + "</svg>")), DescribeNodes(SvgDocument.Parse(SvgOpen + variables + "</svg>")));
     }
 
+    // A radius that mixes units after the substitution is a math function, whose stored value is the index of its
+    // expression and is negative in the resolve stage; the test for a negative radius must not reject it.
+    [Theory]
+    [InlineData("blur(min(var(--d), 1em))")]
+    [InlineData("drop-shadow(2px 2px min(var(--d), 1em) black)")]
+    public void Var_InAMixedUnitRadiusOfAFilterFunction_KeepsTheFilter(string filter)
+    {
+        SvgDocument document = SvgDocument.Parse(SvgOpen + $"<rect width=\"20\" height=\"20\" style=\"--d: 4px; filter: {filter}\"/></svg>");
+        bool filtered = false;
+        foreach (SvgRenderNode node in document.Nodes)
+        {
+            filtered |= node.Kind == SvgRenderNodeKind.Filter;
+        }
+
+        Assert.True(filtered);
+    }
+
     internal static List<string> DescribeNodes(SvgDocument document)
     {
         static string Box(RectangleF box, System.Numerics.Matrix3x2 transform)

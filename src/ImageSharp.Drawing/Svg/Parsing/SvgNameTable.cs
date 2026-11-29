@@ -60,6 +60,7 @@ internal sealed class SvgNameTable : XmlNameTable
             SvgNames.Space,
             SvgNames.TextDecoration
         };
+
         foreach (object name in SvgNames.ElementKinds.Keys)
         {
             _ = names.Add((string)name);

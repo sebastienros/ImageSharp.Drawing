@@ -190,6 +190,7 @@ public class SvgCssUnitTests
     [InlineData("stroke-dasharray=\"calc(5px + 5px) 10\"", "")]
     [InlineData("", "stroke-dasharray: calc(5px + 5px), min(10px, 50%)")]
     [InlineData("", "--d: 10px; stroke-dasharray: calc(var(--d) * 1) max(var(--d), 1px)")]
+    [InlineData("", "--d: 10px; stroke-dasharray: min(var(--d), 50%) 10")]
     public void MathFunctionsInDashArrays_AreLengths(string attributes, string style)
     {
         SvgDocument document = SvgDocument.Parse(

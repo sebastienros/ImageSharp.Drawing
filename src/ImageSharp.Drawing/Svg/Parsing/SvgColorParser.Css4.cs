@@ -212,8 +212,9 @@ internal static partial class SvgColorParser
             return false;
         }
 
-        // Relative color: from <color>, then the components with the channels of the origin as keywords.
-        ReadOnlySpan<char> components = arguments;
+        // Relative color: from <color>, then the components with the channels of the origin as keywords. White space may
+        // follow the opening parenthesis; the space keyword of color() is read from the first character that is not.
+        ReadOnlySpan<char> components = SvgNumberParser.SkipWhitespace(arguments);
         SvgCssColor origin = default;
         bool relative = IsRelative(arguments);
         if (relative)
@@ -823,7 +824,10 @@ internal static partial class SvgColorParser
     /// </summary>
     /// <param name="rest">The remaining arguments, which the method advances past the comma.</param>
     /// <param name="argument">When this method returns <see langword="true"/>, contains the argument, trimmed.</param>
-    /// <returns><see langword="true"/> if a non-empty argument was taken; otherwise, <see langword="false"/>.</returns>
+    /// <returns>
+    /// <see langword="true"/> if a non-empty argument was taken and its comma, when it has one, is followed by another
+    /// argument; otherwise, <see langword="false"/>.
+    /// </returns>
     private static bool TryTakeArgument(ref ReadOnlySpan<char> rest, out ReadOnlySpan<char> argument)
     {
         int nesting = 0;
@@ -847,10 +851,12 @@ internal static partial class SvgColorParser
         }
 
         argument = SvgNumberParser.Trim(rest[..end]);
-        rest = end < rest.Length ? rest[(end + 1)..] : [];
+        bool hasComma = end < rest.Length;
+        rest = hasComma ? rest[(end + 1)..] : [];
 
-        // A trailing comma leaves an empty argument, which is invalid.
-        return !argument.IsEmpty;
+        // An empty argument is invalid, and so is a trailing comma: a comma needs an argument after it. The caller that
+        // takes the last argument only sees an empty rest, so the comma is tested here.
+        return !argument.IsEmpty && (!hasComma || !SvgNumberParser.SkipWhitespace(rest).IsEmpty);
     }
 
     /// <summary>

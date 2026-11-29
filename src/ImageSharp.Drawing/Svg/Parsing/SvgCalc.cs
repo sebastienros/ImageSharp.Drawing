@@ -94,7 +94,10 @@ internal static class SvgCalc
     /// <returns><see langword="true"/> for <c>calc(</c>, <c>min(</c>, <c>max(</c>, or <c>clamp(</c>, ignoring ASCII case.</returns>
     public static bool IsMathFunction(ReadOnlySpan<char> source)
     {
-        int open = source.IndexOf('(');
+        // The longest name, clamp, has its parenthesis at index 5, so the search stops there. A list calls this method
+        // for each of its entries; a search of the whole rest of the list would cost quadratic time for a long list
+        // without a parenthesis.
+        int open = source[..Math.Min(source.Length, 6)].IndexOf('(');
         return open is 3 or 4 or 5 && IsFunctionName(source[..open]);
     }
 

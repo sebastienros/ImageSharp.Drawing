@@ -189,9 +189,12 @@ internal sealed partial class SvgPropertyParser
         {
             case SvgFilterFunctionKind.Blur:
             {
-                // blur( <length>? ): a non-negative length without percentages; the default is 0.
+                // blur( <length>? ): a non-negative length without percentages; the default is 0. The value of a math
+                // function that mixes units is the index of its expression, which can be negative
+                // (SvgCalcTable.NegativeIndices), so the sign test does not apply to it.
                 SvgLength radius = new(0F, SvgLengthUnit.Px);
-                if (!arguments.IsEmpty && (!TryParseFilterLength(arguments, false, out radius) || radius.Value < 0F))
+                if (!arguments.IsEmpty
+                    && (!TryParseFilterLength(arguments, false, out radius) || (radius.Unit != SvgLengthUnit.Calc && radius.Value < 0F)))
                 {
                     return false;
                 }
@@ -304,7 +307,8 @@ internal sealed partial class SvgPropertyParser
             colorAfterLengths = lengthCount > 0;
         }
 
-        if (lengthCount < 2 || (lengthCount == 3 && lengths[2].Value < 0F))
+        // The sign test does not apply to a math function that mixes units, whose value is an index (see blur above).
+        if (lengthCount < 2 || (lengthCount == 3 && lengths[2].Unit != SvgLengthUnit.Calc && lengths[2].Value < 0F))
         {
             return false;
         }
