@@ -692,3 +692,6 @@ Each issue has a reproduction against upstream `main` and a suggested fix. Every
 | 12 | `TryParseSvgPath` rejects exponents | Fixed on the branch (commit `3596f37`): the path parser uses the number scanner of the SVG code. |
 | 13 | `TryParseSvgPath` after `Z` | Fixed on the branch (commit `ae0c851`, in the `Z` case of the parser in `Path.cs`). |
 | 14 | A path clip rasterizes a whole band per row | Fixed on the branch (commit `ad5c324`): `PathClipBand` keeps the rows of the last band per clip (19.2 item 2). |
+| 16 | A retained scene follows later changes to the caller's `GraphicsOptions` object | Nothing. Found by package R2 (22.2). |
+| 17 | Kerning in a right-to-left run changes the wrong gap (Fonts) | Nothing. `text/unicode-bidi/bidi-override` of the resvg suite fails for this reason. |
+| 18 | A font with only colour bitmap glyphs (`CBDT`/`CBLC`) throws at its first use (Fonts) | Nothing. The emoji of the three emoji tests of the resvg suite draw monochrome from Noto Emoji or not at all; the SVG text code draws colour glyphs as monochrome outlines in any case. |

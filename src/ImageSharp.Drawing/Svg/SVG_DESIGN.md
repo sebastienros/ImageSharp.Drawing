@@ -2395,6 +2395,43 @@ The Icons interval comes from one disturbed round of the final tree (997 µs wit
 2. *Keys and the cache for every document, keeping keys*: kept. Same output (images, `results.tsv`, the dump of every loaded document); gain on the target (above); no corpus cell slower with separated intervals; memory: at most one key per element, released with the resolver (D54).
 3. *The boxes of groups*: kept. Same output; gain on the target, and the new timing test fails without it; no cell slower with separated intervals; memory: at most two boxes per element, released with the resolver (D55).
 
+### 22.7 Comparison with Svg.Skia After Phase 7
+
+Measured on 29 November 2026 on the tree of commit 41a34cd, on the machine of 18.1 after a restart (a shared 4-core Intel Xeon 2.10 GHz container, .NET 10.0.15, BenchmarkDotNet 0.15.8). One BenchmarkDotNet process per benchmark class and nothing else running; 3 warmup and 10 measured iterations per cell; 1000 pixels on the long edge; six documents: those where Svg.Skia was faster in 21.6 or that phase 7 changed. Wall time 28 minutes of a budget of 40. It is one pass: the scatter between processes on this machine is ±2% to ±9% (21.1), so a gap within about 10% of 1 is called even here, and the absolute times do not compare with section 21 (another processor after the restart); the gaps do. A gap is ImageSharp.Drawing / Svg.Skia; below 1 ImageSharp.Drawing is faster. "Before" is the gap of 21.6.
+
+Render of a loaded document, times in ms (default threads / one thread):
+
+| Document | First draw (`ImageSharp_NoSceneCache`) | Svg.Skia, cold caches | Gap | Before | Repeated draw (`ImageSharp`, the scene cache) | Svg.Skia, replay | Gap | Before (retained scene) |
+|---|---|---|---|---|---|---|---|---|
+| Dashboard | 24.1 / 34.5 | 12.2 | ×1.97 / ×2.82 | ×1.94 / ×3.13 | 20.0 / 31.5 | 11.8 | ×1.70 / ×2.68 | ×1.50 / ×2.9 |
+| FilterShadows | 14.9 / 34.8 | 38.1 | ×0.39 / ×0.91 | ×1.19 / faster | 2.60 / 6.50 | 2.74 | ×0.95 / ×2.37 | ×1.23 / ×3.4 |
+| Icons | 14.1 / 32.3 | 19.0 | ×0.74 / ×1.70 | even / ×2.86 | 13.3 / 33.0 | 20.1 | ×0.66 / ×1.64 | faster or even / ×2.9 |
+| TextDecorations | 13.5 / 23.6 | 12.8 | ×1.06 / ×1.84 | even / ×2.16 | 2.84 / 5.96 | 1.96 | ×1.45 / ×3.05 | ×3.63 / ×8.4 |
+| TextHeavy | 11.4 / 20.2 | 8.57 | ×1.33 / ×2.36 | ×1.47 / ×3.02 | 1.55 / 2.82 | 1.20 | ×1.29 / ×2.34 | ×4.78 / ×14.3 |
+| Tiger | 8.62 / 17.5 | 8.25 | ×1.05 / ×2.13 | ×1.12 / ×2.55 | 5.53 / 12.4 | 8.94 | ×0.62 / ×1.39 | faster or even / ×2.0 |
+
+Load and render (`LoadAndRenderSvg`) and load (`LoadSvg`), times in ms:
+
+| Document | Load and render (default / one thread) | Svg.Skia | Gap | Before | Load | Svg.Skia | Gap |
+|---|---|---|---|---|---|---|---|
+| Dashboard | 24.9 / 34.5 | 16.7 | ×1.49 / ×2.07 | ×1.41 / ×2.18 | 0.829 | 5.71 | ×0.15 |
+| FilterShadows | 15.0 / 34.1 | 50.6 | ×0.30 / ×0.67 | faster | 1.41 | 21.2 | ×0.07 |
+| Icons | 39.5 / 36.7 | 26.5 | ×1.49 / ×1.39 | ×1.43 / ×1.72 | 0.660 | 4.86 | ×0.14 |
+| TextDecorations | 19.9 / 30.8 | 198 | ×0.10 / ×0.16 | faster | 2.90 | 185 | ×0.02 |
+| TextHeavy | 17.4 / 25.3 | 126 | ×0.14 / ×0.20 | faster | 3.68 | 99.4 | ×0.04 |
+| Tiger | 11.0 / 20.7 | 15.1 | ×0.73 / ×1.37 | faster / ×1.75 | 1.63 | 6.50 | ×0.25 |
+| CssFeatures (load only; Svg.Skia draws it black, 18.1) | | | | | 10.1 | 31.5 | ×0.32 (×0.51 before) |
+
+What the numbers say:
+
+- **Repeated draw.** The scene cache of 22.1 with the stored coverage of 22.3 closed most of the text gap: TextHeavy ×4.8 → ×1.3 with the default threads and ×14.3 → ×2.3 on one thread (the estimate of 22.3 was ×2.3); TextDecorations ×3.6 → ×1.5 and ×8.4 → ×3.1. FilterShadows is even with the Svg.Skia replay with the default threads (×1.23 before); Tiger and Icons are faster with the default threads. Dashboard is the one document that did not gain (×1.7 and ×2.7).
+- **First draw.** FilterShadows is now 2.6 times faster than Svg.Skia with cold caches (×1.19 slower before; the parallel filtered elements of 22.2). TextHeavy is ×1.33, Dashboard ×1.97; Tiger, TextDecorations, and Icons are even or faster with the default threads. On one thread Svg.Skia is still 1.7 to 2.8 times faster for five of the six documents.
+- **An explicit retained scene** (`canvas.CreateScene`, `ImageSharpRetainedScene`) replays the two text documents 2 to 4 times slower than the scene that the document keeps itself (TextHeavy 6.01 against 1.55 ms, TextDecorations 6.61 against 2.84 ms), because only the scenes of the scene cache store coverage (D49). For the other four documents the two are even.
+- **Load and render** is unchanged in its ranking: Dashboard and Icons are 1.5 times slower than Svg.Skia with the default threads, the other four are faster (×0.10 to ×0.73). Icons with the default threads (39.5 ms) is not faster than on one thread (36.7 ms): 40 small documents, each with its own load and output image.
+- **Load** is 4 to 60 times faster than Svg.Skia for the seven documents.
+
+Not measured: NetVips, the other eleven documents, 100 and 4000 pixels, and a second pass.
+
 ## Sources
 
 - librsvg features: https://gnome.pages.gitlab.gnome.org/librsvg/devel-docs/features.html
