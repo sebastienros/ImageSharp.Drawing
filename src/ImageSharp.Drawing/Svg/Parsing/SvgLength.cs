@@ -133,12 +133,12 @@ internal readonly struct SvgLength
         source = SvgNumberParser.SkipWhitespace(source);
         while (!source.IsEmpty)
         {
-            // A trailing comma fails the separator, and a value that is not a non-negative length fails the list. The value
-            // of a math function that mixes units is the index of its expression, which is negative in the table of the
-            // resolve stage (SvgCalcTable.NegativeIndices), so the sign test does not apply to it.
+            // A trailing comma fails the separator, and a value that is not a non-negative length fails the list. A math
+            // function clamps a negative result to zero (TryReadMathFunction), so only a plain length takes the sign test.
             if ((values.Count > start && !SvgNumberParser.TrySkipCommaWhitespace(ref source))
-                || !(SvgCalc.IsMathFunction(source) ? TryReadMathFunction(source, out SvgLength value, out int length) : TryRead(source, out value, out length))
-                || (value.Unit != SvgLengthUnit.Calc && value.Value < 0))
+                || !(SvgCalc.IsMathFunction(source)
+                    ? TryReadMathFunction(source, out SvgLength value, out int length)
+                    : TryRead(source, out value, out length) && value.Value >= 0))
             {
                 values.RemoveRange(start, values.Count - start);
                 return false;

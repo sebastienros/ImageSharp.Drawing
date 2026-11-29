@@ -619,23 +619,7 @@ internal sealed partial class SvgResolver
             {
                 // The x and y that CSS sets move the box, as they move the object bounding box and the content.
                 SvgUseAttributes use = this.GetUseAttributes(element, in style);
-                if (use.Href is null
-                    || !this.tree.TryGetElementById(use.Href, out int target)
-                    || (target <= element && element < this.tree[target].SubtreeEnd)
-                    || (this.tree[target].HasConditionalAttributes && !this.PassesConditions(target)))
-                {
-                    return false;
-                }
-
-                // A chain of use elements recurses once per link and counts against the depth limit, as for the object
-                // bounding box.
-                int targetDepth = context.Depth + 1;
-                if (targetDepth > this.maxDepth)
-                {
-                    throw new InvalidImageContentException($"The SVG document exceeds the nesting depth limit of {this.maxDepth} through use references.");
-                }
-
-                if (!this.TryEnterReference(element))
+                if (!this.TryEnterUseTarget(element, use.Href, context.Depth, out int target, out int targetDepth))
                 {
                     return false;
                 }
@@ -669,16 +653,9 @@ internal sealed partial class SvgResolver
                 float y = SvgUnits.ToUser(use.Y, context.Viewport.Height, style.FontSize, useUnits, 0F);
 
                 // A viewport target takes the size of the use element for its transform-box, as in the walk.
-                bool transformed = this.TryGetLocalTransform(
-                    target,
-                    in targetStyle,
-                    context.Viewport,
-                    targetDepth,
-                    0,
-                    use.Width,
-                    use.Height,
-                    out Matrix3x2 local);
-                Matrix3x2 transform = transformed ? local : Matrix3x2.Identity;
+                Matrix3x2 transform = this.TryGetLocalTransform(target, in targetContext, null, use.Width, use.Height, out Matrix3x2 local)
+                    ? local
+                    : Matrix3x2.Identity;
                 bounds = TransformBounds(box, transform * Matrix3x2.CreateTranslation(x, y));
                 return true;
             }
@@ -703,17 +680,11 @@ internal sealed partial class SvgResolver
     {
         bounds = default;
         bool found = false;
-        int depth = context.Depth + 1;
-        if (depth > this.maxDepth)
-        {
-            throw new InvalidImageContentException($"The SVG document exceeds the nesting depth limit of {this.maxDepth} through use references.");
-        }
-
+        int depth = this.GetChildDepth(context.Depth);
         for (int child = this.tree.GetFirstChild(element); child >= 0; child = this.tree.GetNextSibling(child))
         {
-            // A symbol renders only through use, so as a child it draws nothing and adds nothing to the box.
             SvgElementKind kind = this.tree[child].Kind;
-            if (kind == SvgElementKind.Symbol || (this.tree[child].HasConditionalAttributes && !this.PassesConditions(child)))
+            if (this.IsSkippedInBox(child, kind))
             {
                 continue;
             }
@@ -726,7 +697,7 @@ internal sealed partial class SvgResolver
             }
 
             // The object bounding box of a child with transform-box: fill-box comes from the kept box of the group.
-            Matrix3x2 transform = this.TryGetLocalTransform(child, in style, viewport, depth, styleKey, default, default, out Matrix3x2 local)
+            Matrix3x2 transform = this.TryGetLocalTransform(child, in childContext, null, default, default, out Matrix3x2 local)
                 ? local * contentTransform
                 : contentTransform;
             box = TransformBounds(box, transform);

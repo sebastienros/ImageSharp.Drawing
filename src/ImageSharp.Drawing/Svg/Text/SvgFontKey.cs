@@ -75,23 +75,10 @@ internal readonly struct SvgFontKey : IEquatable<SvgFontKey>
     {
         /// <inheritdoc/>
         public bool Equals(SvgFontKey x, SvgFontKey y)
-        {
-            if (x.Weight != y.Weight || x.Style != y.Style || x.Stretch != y.Stretch || x.Families.Length != y.Families.Length)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < x.Families.Length; i++)
-            {
-                if (x.Families[i].Generic != y.Families[i].Generic
-                    || !string.Equals(x.Families[i].Name, y.Families[i].Name, StringComparison.Ordinal))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
+            => x.Weight == y.Weight
+            && x.Style == y.Style
+            && x.Stretch == y.Stretch
+            && SvgFontFamilyName.ListEquals(x.Families, y.Families);
 
         /// <inheritdoc/>
         public int GetHashCode(SvgFontKey obj)
@@ -100,12 +87,7 @@ internal readonly struct SvgFontKey : IEquatable<SvgFontKey>
             hash.Add(obj.Weight);
             hash.Add(obj.Style);
             hash.Add(obj.Stretch);
-            foreach (SvgFontFamilyName family in obj.Families)
-            {
-                hash.Add(family.Generic);
-                hash.Add(family.Name, StringComparer.Ordinal);
-            }
-
+            SvgFontFamilyName.AddListHash(ref hash, obj.Families);
             return hash.ToHashCode();
         }
     }

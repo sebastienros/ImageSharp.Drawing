@@ -155,7 +155,7 @@ public readonly struct CompositionCommand
     /// <see cref="DestinationOffset"/> except for a glyph, whose destination offset also carries the whole-pixel part of
     /// the glyph position, while its brush stays in the coordinates of the canvas.
     /// </summary>
-    public Point BrushOffset { get; init; }
+    internal Point BrushOffset { get; init; }
 
     /// <summary>
     /// Gets the source path carried by the command.

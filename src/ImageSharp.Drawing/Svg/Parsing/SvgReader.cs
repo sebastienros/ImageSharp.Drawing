@@ -870,9 +870,7 @@ internal sealed class SvgReader
                                 break;
                             case SvgAttributeId.Style:
                                 // A style attribute takes some lengths without a unit (SvgPropertyParser.IsUnitlessInCss).
-                                this.properties.InStyleAttribute = true;
-                                SvgCssParser.ParseDeclarations(value, this.properties, ref inline, ref inlineImportant);
-                                this.properties.InStyleAttribute = false;
+                                this.properties.ParseStyleAttribute(value, ref inline, ref inlineImportant);
                                 break;
                             case SvgAttributeId.Transform:
                                 if (SvgTransformParser.TryParse(value, out Matrix3x2 transform))
@@ -1428,7 +1426,7 @@ internal sealed class SvgReader
 
         /// <summary>
         /// Returns whether a geometry attribute of a <c>rect</c>, <c>circle</c>, <c>ellipse</c>, or <c>line</c> uses
-        /// <c>ch</c> or a math function, which can contain <c>ch</c>; see <see cref="SvgElement.HasFontGeometry"/>.
+        /// <c>ch</c>, alone or in a math function; see <see cref="SvgElement.HasFontGeometry"/>.
         /// </summary>
         /// <param name="kind">The element kind.</param>
         /// <param name="dataIndex">The index of the attribute record.</param>
@@ -1452,8 +1450,10 @@ internal sealed class SvgReader
                     return false;
             }
 
-            // em and ex refer to the font size, which the shape cache compares; ch refers to the font itself.
-            static bool UsesFont(SvgLength value) => value.Unit is SvgLengthUnit.Ch or SvgLengthUnit.Calc;
+            // em and ex refer to the font size, which the shape cache compares; ch refers to the font itself. The math
+            // functions of the attributes are in the table of this read, which the resolve reads them from later.
+            bool UsesFont(SvgLength value)
+                => SvgUnits.UsesCh(value, value.Unit == SvgLengthUnit.Calc ? this.Calc.Get(value) : null);
         }
 
         /// <summary>

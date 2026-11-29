@@ -107,14 +107,9 @@ internal sealed partial class SvgPropertyParser
 
     private readonly SvgColorCache colors = new();
 
-    // True while TryParsePresentationAttribute parses a value; see IsUnitlessInCss.
-    private bool presentationAttribute;
-
-    /// <summary>
-    /// Gets or sets a value indicating whether the declarations that <see cref="TryParse"/> reads come from a
-    /// <c>style</c> attribute. The reader sets it around the attribute; see <see cref="IsUnitlessInCss"/>.
-    /// </summary>
-    public bool InStyleAttribute { get; set; }
+    // The origin of the declaration being parsed: a style sheet, except while TryParsePresentationAttribute or
+    // ParseStyleAttribute runs; see IsUnitlessInCss.
+    private SvgDeclarationOrigin origin;
 
     /// <summary>
     /// Gets the dash length table. <see cref="SvgDashArray"/> values index into it.
@@ -152,14 +147,37 @@ internal sealed partial class SvgPropertyParser
     /// <returns><see langword="true"/> if the value is valid; otherwise, <see langword="false"/>.</returns>
     public bool TryParsePresentationAttribute(SvgPropertyId property, ReadOnlySpan<char> source, ref SvgSpecifiedStyle style)
     {
-        this.presentationAttribute = true;
+        SvgDeclarationOrigin previous = this.origin;
+        this.origin = SvgDeclarationOrigin.PresentationAttribute;
         try
         {
             return this.TryParse(property, source, ref style);
         }
         finally
         {
-            this.presentationAttribute = false;
+            this.origin = previous;
+        }
+    }
+
+    /// <summary>
+    /// Parses the declarations of a <c>style</c> attribute, as <see cref="SvgCssParser.ParseDeclarations"/> does, except
+    /// that <c>font-size</c>, <c>letter-spacing</c>, <c>word-spacing</c>, <c>width</c>, and <c>height</c> may be a number
+    /// without a unit; see <see cref="IsUnitlessInCss"/>.
+    /// </summary>
+    /// <param name="source">The attribute value.</param>
+    /// <param name="normal">The style that receives the normal declarations.</param>
+    /// <param name="important">The style that receives the important declarations.</param>
+    public void ParseStyleAttribute(ReadOnlySpan<char> source, ref SvgSpecifiedStyle normal, ref SvgSpecifiedStyle important)
+    {
+        SvgDeclarationOrigin previous = this.origin;
+        this.origin = SvgDeclarationOrigin.StyleAttribute;
+        try
+        {
+            SvgCssParser.ParseDeclarations(source, this, ref normal, ref important);
+        }
+        finally
+        {
+            this.origin = previous;
         }
     }
 
@@ -558,7 +576,7 @@ internal sealed partial class SvgPropertyParser
             case SvgPropertyId.TransformOrigin:
                 // A number without a unit is valid only in the presentation attribute, also in Chromium.
                 if (!TryParseTransformOrigin(source, out SvgLength originX, out SvgLength originY)
-                    || (!this.presentationAttribute && (IsUnitless(originX) || IsUnitless(originY))))
+                    || (this.origin != SvgDeclarationOrigin.PresentationAttribute && (IsUnitless(originX) || IsUnitless(originY))))
                 {
                     return false;
                 }
@@ -874,7 +892,7 @@ internal sealed partial class SvgPropertyParser
     /// <param name="value">The parsed length.</param>
     /// <returns><see langword="true"/> if the declaration is invalid for it; otherwise, <see langword="false"/>.</returns>
     private bool IsUnitlessInCss(SvgLength value)
-        => !this.presentationAttribute && !this.InStyleAttribute && IsUnitless(value);
+        => this.origin == SvgDeclarationOrigin.StyleSheet && IsUnitless(value);
 
     /// <summary>
     /// Returns whether a length is a number without a unit other than zero.

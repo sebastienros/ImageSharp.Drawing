@@ -411,16 +411,7 @@ internal static class SvgCssParser
                 AppendDecoded(ref builder, value, t);
                 end = t.End;
 
-                // A closing token closes only the innermost open block; any other closing token is a plain token.
-                SvgCssTokenKind closing = ClosingKind(t.Kind);
-                if (closing != SvgCssTokenKind.EndOfFile)
-                {
-                    open.Append(closing);
-                }
-                else if (open.Length > 0 && t.Kind == open[open.Length - 1])
-                {
-                    open.Truncate(open.Length - 1);
-                }
+                TrackOpenBlock(ref open, t.Kind);
             }
 
             for (int i = open.Length - 1; i >= 0; i--)
@@ -681,4 +672,24 @@ internal static class SvgCssParser
         SvgCssTokenKind.OpenParenthesis or SvgCssTokenKind.Function => SvgCssTokenKind.CloseParenthesis,
         _ => SvgCssTokenKind.EndOfFile
     };
+
+    /// <summary>
+    /// Updates the stack of open blocks with one token, as in CSS Syntax: a token that opens a block pushes its closing
+    /// kind, and a closing token closes only the innermost open block. Any other closing token is a plain token, so
+    /// <c>)</c> alone opens or closes nothing, and <c>]</c> does not end a block that <c>(</c> opened.
+    /// </summary>
+    /// <param name="open">The closing kinds of the open blocks, the innermost last.</param>
+    /// <param name="kind">The kind of the token.</param>
+    internal static void TrackOpenBlock(ref ValueListBuilder<SvgCssTokenKind> open, SvgCssTokenKind kind)
+    {
+        SvgCssTokenKind closing = ClosingKind(kind);
+        if (closing != SvgCssTokenKind.EndOfFile)
+        {
+            open.Append(closing);
+        }
+        else if (open.Length > 0 && kind == open[open.Length - 1])
+        {
+            open.Truncate(open.Length - 1);
+        }
+    }
 }

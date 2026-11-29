@@ -629,26 +629,7 @@ internal sealed partial class SvgPropertyParser
         while (true)
         {
             // A comma inside a math function, as in min(10px, 5%), does not end the vertex.
-            int comma = -1;
-            int depth = 0;
-            for (int i = 0; i < rest.Length; i++)
-            {
-                char c = rest[i];
-                if (c == '(')
-                {
-                    depth++;
-                }
-                else if (c == ')')
-                {
-                    depth--;
-                }
-                else if (c == ',' && depth == 0)
-                {
-                    comma = i;
-                    break;
-                }
-            }
-
+            int comma = SvgNumberParser.IndexOfTopLevelComma(rest);
             ReadOnlySpan<char> entry = SvgNumberParser.Trim(comma < 0 ? rest : rest[..comma]);
             if (first && TryParseKeyword(entry, FillRuleKeywords, out int fillRule))
             {

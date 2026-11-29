@@ -110,7 +110,7 @@ internal partial struct SvgComputedStyle
     /// <returns><see langword="true"/> if they are equal; otherwise, <see langword="false"/>.</returns>
     private static bool TextEquals(SvgTextStyle left, SvgTextStyle right)
         => ReferenceEquals(left, right)
-        || (FamiliesEquals(left.FontFamily, right.FontFamily)
+        || (SvgFontFamilyName.ListEquals(left.FontFamily, right.FontFamily)
             && left.FontStyle == right.FontStyle
             && left.FontWeight.Equals(right.FontWeight)
             && left.FontStretch.Equals(right.FontStretch)
@@ -143,36 +143,6 @@ internal partial struct SvgComputedStyle
             && left.GlyphOrientationVertical.Equals(right.GlyphOrientationVertical)
             && left.GlyphOrientationHorizontal.Equals(right.GlyphOrientationHorizontal)
             && left.AncestorDecorationLine == right.AncestorDecorationLine);
-
-    /// <summary>
-    /// Returns whether two font family lists are equal. Every computation of one declaration shares its array, so the
-    /// reference test decides most comparisons.
-    /// </summary>
-    /// <param name="left">The first list.</param>
-    /// <param name="right">The second list.</param>
-    /// <returns><see langword="true"/> if they hold the same families in the same order; otherwise, <see langword="false"/>.</returns>
-    private static bool FamiliesEquals(SvgFontFamilyName[] left, SvgFontFamilyName[] right)
-    {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-
-        if (left.Length != right.Length)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < left.Length; i++)
-        {
-            if (left[i].Generic != right[i].Generic || !string.Equals(left[i].Name, right[i].Name, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 
     /// <summary>
     /// Returns whether two computed filter styles are equal.

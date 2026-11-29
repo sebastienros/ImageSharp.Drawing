@@ -719,8 +719,13 @@ internal sealed class DrawingCanvasBatcher<TPixel>
         if (command is PathCompositionSceneCommand pathCommand)
         {
             CompositionCommand composition = pathCommand.Command;
+            if (composition.Kind != CompositionCommandKind.FillLayer)
+            {
+                return;
+            }
+
             Matrix4x4 brushTransform = GetBrushTransform(composition.Transform, composition.BrushOffset);
-            if (composition.Kind == CompositionCommandKind.FillLayer && brushTransform != Matrix4x4.Identity)
+            if (brushTransform != Matrix4x4.Identity)
             {
                 // The batcher is the brush normalization boundary. Backends still use
                 // DrawingOptions.Transform for geometry, but brush coordinates are prepared

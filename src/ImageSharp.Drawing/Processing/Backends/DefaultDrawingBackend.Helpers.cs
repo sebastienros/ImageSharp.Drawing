@@ -1526,10 +1526,12 @@ public sealed partial class DefaultDrawingBackend
             Buffer2D<TPixel>? buffer = this.layerBands[depth];
             if (buffer is null || buffer.Width < width || buffer.Height < height)
             {
-                // Null before allocating; see GetOrCreateScratch. The buffer takes the width of the widest layer band of
-                // its level so far, not the width of the target: deeply nested small layers on a wide target would
-                // otherwise hold one target-wide band per level. It keeps the tile height, so it grows only in width.
-                int bufferWidth = Math.Max(width, buffer?.Width ?? 0);
+                // Null before allocating; see GetOrCreateScratch. The first buffer of a level takes the width of its
+                // band, not the width of the target: deeply nested small layers on a wide target would otherwise hold one
+                // target-wide band per level. A wider band later grows the buffer to at least twice its width, capped at
+                // the destination width, so bands of increasing width reallocate a logarithmic number of times. It keeps
+                // the tile height, so it grows only in width.
+                int bufferWidth = Math.Max(width, Math.Min(2 * (buffer?.Width ?? 0), this.DestinationWidth));
                 int bufferHeight = Math.Max(height, DefaultRasterizer.DefaultTileHeight);
                 buffer?.Dispose();
                 this.layerBands[depth] = null;

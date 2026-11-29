@@ -241,29 +241,29 @@ internal sealed partial class SvgResolver
     /// </para>
     /// </remarks>
     /// <param name="index">The element index.</param>
-    /// <param name="style">The computed style of the element.</param>
-    /// <param name="referenceBox">The size of the nearest viewport.</param>
+    /// <param name="boxContext">
+    /// The context of the box query: the computed style of the element, the size of the nearest viewport, the depth of
+    /// the element in the walk for the kept boxes of groups (0 outside a walk), and the style key (0 when the style has
+    /// none).
+    /// </param>
     /// <param name="objectBox">
     /// The object bounding box of the element in its user space when the caller has computed it, or
     /// <see langword="null"/> to compute it here when <c>transform-box</c> refers to it.
     /// </param>
-    /// <param name="depth">The depth of the element in the walk, for the kept boxes of groups; 0 outside a walk.</param>
-    /// <param name="styleKey">The key of <paramref name="style"/>, or 0 when it has none.</param>
     /// <param name="useWidth">The <c>width</c> of the <c>use</c> element that references a viewport element, or unspecified.</param>
     /// <param name="useHeight">The <c>height</c> of the <c>use</c> element that references a viewport element, or unspecified.</param>
     /// <param name="transform">When this method returns <see langword="true"/>, contains the transform about the origin.</param>
     /// <returns><see langword="true"/> if the element has a transform; otherwise, <see langword="false"/>.</returns>
     private bool TryGetStyledLocalTransform(
         int index,
-        in SvgComputedStyle style,
-        SizeF referenceBox,
+        in SvgResolveContext boxContext,
         RectangleF? objectBox,
-        int depth,
-        int styleKey,
         SvgLength useWidth,
         SvgLength useHeight,
         out Matrix3x2 transform)
     {
+        SvgComputedStyle style = boxContext.Style;
+        SizeF referenceBox = boxContext.Viewport;
         SvgGeometryStyle geometry = style.Geometry;
         SvgCssTransform? css = geometry.CssTransform;
         if (css is null)
@@ -289,7 +289,6 @@ internal sealed partial class SvgResolver
             // A box walk passes the box of the element that it has computed. Asking for it again here would make the
             // walk visit the descendants of the element twice at every level of nesting.
             bool found = true;
-            SvgResolveContext boxContext = new(in style, Matrix3x2.Identity, referenceBox, depth, styleKey);
             if (this.tree[index].Kind is SvgElementKind.Svg or SvgElementKind.Symbol)
             {
                 found = this.TryGetViewportContentBox(index, in boxContext, objectBox, useWidth, useHeight, out box);

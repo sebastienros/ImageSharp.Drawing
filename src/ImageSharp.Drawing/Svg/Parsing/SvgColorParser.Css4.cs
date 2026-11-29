@@ -45,27 +45,7 @@ internal static partial class SvgColorParser
     /// </summary>
     /// <param name="source">The value.</param>
     /// <returns><see langword="true"/> if a comma separates top-level arguments.</returns>
-    private static bool HasTopLevelComma(ReadOnlySpan<char> source)
-    {
-        int nesting = 0;
-        foreach (char c in source)
-        {
-            if (c == '(')
-            {
-                nesting++;
-            }
-            else if (c == ')')
-            {
-                nesting--;
-            }
-            else if (c == ',' && nesting == 0)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool HasTopLevelComma(ReadOnlySpan<char> source) => SvgNumberParser.IndexOfTopLevelComma(source) >= 0;
 
     /// <summary>
     /// Reads one color function component: a number, a percentage, an angle, <c>none</c>, a math function of one of these

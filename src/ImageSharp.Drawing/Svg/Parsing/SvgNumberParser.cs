@@ -363,6 +363,39 @@ internal static class SvgNumberParser
     }
 
     /// <summary>
+    /// Returns the index of the first comma outside parentheses, such as the comma that separates two arguments of a
+    /// function and not the one inside a nested <c>min(10px, 5%)</c>.
+    /// </summary>
+    /// <remarks>
+    /// The scan counts <c>(</c> up and <c>)</c> down. A <c>)</c> without an open parenthesis makes the count negative, so
+    /// the commas after it are not at the top level.
+    /// </remarks>
+    /// <param name="source">The characters to scan.</param>
+    /// <returns>The index of the comma, or -1 when there is none.</returns>
+    public static int IndexOfTopLevelComma(ReadOnlySpan<char> source)
+    {
+        int depth = 0;
+        for (int i = 0; i < source.Length; i++)
+        {
+            char c = source[i];
+            if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth--;
+            }
+            else if (c == ',' && depth == 0)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
     /// Skips the separator between two list values: whitespace, then an optional comma and more whitespace. The
     /// separator may be empty, because SVG lists such as <c>10-20</c> need none between values that do not run together.
     /// </summary>
