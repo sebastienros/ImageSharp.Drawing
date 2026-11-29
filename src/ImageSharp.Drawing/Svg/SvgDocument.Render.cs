@@ -42,6 +42,13 @@ public sealed partial class SvgDocument
     internal SvgSceneCache? SceneCache { get; set; }
 
     /// <summary>
+    /// Gets the store of the kept renders of the pattern tiles of the document, or <see langword="null"/> when the
+    /// document has no pattern tile. The tiles hold the store; the document refers to it so that the tests of its bound
+    /// can read it.
+    /// </summary>
+    internal SvgPatternTileStore? PatternTiles { get; init; }
+
+    /// <summary>
     /// Renders the document into a new image at its intrinsic size, over a transparent background, with
     /// <see cref="Configuration.Default"/>.
     /// </summary>

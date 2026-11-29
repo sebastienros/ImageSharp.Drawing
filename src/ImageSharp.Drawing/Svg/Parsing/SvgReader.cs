@@ -395,6 +395,7 @@ internal sealed class SvgReader
             matcher = new SvgCssMatcher(sheet, this.tables.Elements, this.tables.ClassNames, this.attributeValues, content)
             {
                 Languages = this.tables.Languages,
+                MaxTableBytes = this.options.MaxSelectorTableBytes,
             };
         }
 

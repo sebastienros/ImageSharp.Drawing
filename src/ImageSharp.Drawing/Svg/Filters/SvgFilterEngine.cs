@@ -34,9 +34,11 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// <para>
 /// Limits. When a rectangle would hold more than the pixel limit (<see cref="SvgLimits.MaxFilterPixels"/>) or have a
 /// side longer than <see cref="MaxSide"/>, the filter runs at a lower scale and the result is drawn scaled up, as
-/// pattern tiles do. The memory of a run is bounded by 4 bytes per pixel times the limit times the number of results
-/// alive at the same time: <c>SourceGraphic</c>, <c>SourceAlpha</c>, the results that later primitives still read, the
-/// output being computed, and a converted copy of each of its inputs.
+/// pattern tiles do. The images alive at the same time are <c>SourceGraphic</c>, <c>SourceAlpha</c>, the results that
+/// later primitives still read, the output being computed, and a converted copy of each of its inputs; a document chooses
+/// how many results one primitive reads, so the plan also sums these images along the run
+/// (<see cref="ComputeLivePixels"/>) and lowers the scale the same way when the sum exceeds
+/// <see cref="SvgLimits.MaxFilterTotalPixels"/>. The memory of a run is then at most 4 bytes per pixel times that limit.
 /// </para>
 /// <para>
 /// Buffers come from the memory allocator of the configuration of the canvas and return to it when their last consumer
@@ -193,6 +195,7 @@ internal sealed class SvgFilterEngine
 
         // Lower the scale until every result fits the limits. The reach of the primitives scales with the scale, so the
         // areas shrink about in proportion; a few rounds settle it.
+        long maxTotalPixels = node.MaxTotalPixels;
         int first;
         for (int round = 0; ; round++)
         {
@@ -231,9 +234,20 @@ internal sealed class SvgFilterEngine
                 return null;
             }
 
-            if ((largest <= maxPixels && longestSide <= MaxSide) || round == 4)
+            // The images that each filter keeps alive at the same time, with the result of the filter before it, which
+            // is its source and stays alive while it runs.
+            long total = 0;
+            long previous = 0;
+            for (int g = first; g < count; g++)
             {
-                if (largest > maxPixels || longestSide > MaxSide)
+                engine.graph = graphs[g];
+                total = Math.Max(total, engine.ComputeLivePixels(areas[g], sourceAreas[g], previous));
+                previous = (long)areas[g][^1].Width * areas[g][^1].Height;
+            }
+
+            if ((largest <= maxPixels && total <= maxTotalPixels && longestSide <= MaxSide) || round == 4)
+            {
+                if (largest > maxPixels || total > maxTotalPixels || longestSide > MaxSide)
                 {
                     // The rounds did not settle, which needs a reach that grows faster than the scale shrinks. The
                     // result is not computed rather than exceeding the limit.
@@ -243,7 +257,10 @@ internal sealed class SvgFilterEngine
                 return new Plan(node, first, regions, areas, subregions, sourceAreas, scale, translation, filterToDevice, largest);
             }
 
-            float factor = MathF.Min(MathF.Sqrt(maxPixels / (float)largest), MaxSide / (float)longestSide) * 0.99F;
+            // The areas, and with them the sums of areas, shrink with the square of the scale.
+            float factor = MathF.Min(
+                MathF.Min(MathF.Sqrt(maxPixels / (float)largest), MathF.Sqrt(maxTotalPixels / (float)total)),
+                MaxSide / (float)longestSide) * 0.99F;
             scale *= factor;
             translation *= factor;
             visibleFilter = new RectangleF(visibleFilter.X * factor, visibleFilter.Y * factor, visibleFilter.Width * factor, visibleFilter.Height * factor);
@@ -456,6 +473,131 @@ internal sealed class SvgFilterEngine
         }
 
         return areas[^1].IsEmpty ? 0 : largest;
+    }
+
+    /// <summary>
+    /// Returns the largest number of pixels of the images that <see cref="Execute"/> keeps alive at the same time for the
+    /// current graph and the areas of a plan.
+    /// </summary>
+    /// <remarks>
+    /// The walk follows the allocations and releases of <see cref="Execute"/>: <c>SourceGraphic</c> from its first reader
+    /// to its last one (or the first reader of <c>SourceAlpha</c>, which derives from it), <c>SourceAlpha</c> from its first
+    /// reader to its last one, each result from its primitive to its last consumer, and, while a primitive runs, its output
+    /// and a converted copy of each distinct input other than <c>SourceAlpha</c> (a primitive that handles color spaces
+    /// converts as it reads and makes no copies). The copies are an upper bound: an input that is already in the color
+    /// space of the primitive, or that has only alpha, is not copied.
+    /// </remarks>
+    /// <param name="areas">The area of each result; empty for a result that is not computed.</param>
+    /// <param name="sourceArea">The area of <c>SourceGraphic</c> and <c>SourceAlpha</c>.</param>
+    /// <param name="previousPixels">The pixels of the result of the previous filter of a chain, which stays alive during the run.</param>
+    /// <returns>The pixel count.</returns>
+    private long ComputeLivePixels(Rectangle[] areas, Rectangle sourceArea, long previousPixels)
+    {
+        SvgFilterPrimitive[] primitives = this.graph.Primitives;
+        int[] lastUse = this.graph.LastUse;
+
+        // The pixels of each result until it is released, and the last primitive that counted it as a copy, so an input
+        // that a primitive names several times counts once.
+        long[] pixels = new long[primitives.Length];
+        int[] copiedBy = new int[primitives.Length];
+        for (int i = 0; i < primitives.Length; i++)
+        {
+            pixels[i] = (long)areas[i].Width * areas[i].Height;
+            copiedBy[i] = -1;
+        }
+
+        // The same release points of the standard inputs as in Execute.
+        int lastGraphic = -1;
+        int lastAlpha = -1;
+        int firstAlpha = -1;
+        for (int i = 0; i < primitives.Length; i++)
+        {
+            if (areas[i].IsEmpty)
+            {
+                continue;
+            }
+
+            foreach (int input in primitives[i].Inputs)
+            {
+                lastGraphic = input == SvgFilterPrimitive.SourceGraphic ? i : lastGraphic;
+                lastAlpha = input == SvgFilterPrimitive.SourceAlpha ? i : lastAlpha;
+                firstAlpha = input == SvgFilterPrimitive.SourceAlpha && firstAlpha < 0 ? i : firstAlpha;
+            }
+        }
+
+        lastGraphic = Math.Max(lastGraphic, firstAlpha);
+
+        long sourcePixels = (long)sourceArea.Width * sourceArea.Height;
+        bool graphicAlive = false;
+        bool alphaAlive = false;
+        long live = previousPixels;
+        long peak = live;
+        for (int i = 0; i < primitives.Length; i++)
+        {
+            SvgFilterPrimitive primitive = primitives[i];
+            ReadOnlySpan<int> inputs = primitive.Inputs;
+            if (!areas[i].IsEmpty)
+            {
+                long copies = 0;
+                bool graphicCopied = false;
+                foreach (int input in inputs)
+                {
+                    if (input == SvgFilterPrimitive.SourceGraphic || input == SvgFilterPrimitive.SourceAlpha)
+                    {
+                        if (!graphicAlive)
+                        {
+                            graphicAlive = true;
+                            live += sourcePixels;
+                        }
+
+                        if (input == SvgFilterPrimitive.SourceAlpha && !alphaAlive)
+                        {
+                            alphaAlive = true;
+                            live += sourcePixels;
+                        }
+
+                        if (input == SvgFilterPrimitive.SourceGraphic && !graphicCopied && !primitive.HandlesColorSpaces)
+                        {
+                            graphicCopied = true;
+                            copies += sourcePixels;
+                        }
+                    }
+                    else if (copiedBy[input] != i && !primitive.HandlesColorSpaces)
+                    {
+                        copiedBy[input] = i;
+                        copies += pixels[input];
+                    }
+                }
+
+                peak = Math.Max(peak, live + pixels[i] + copies);
+                live += pixels[i];
+            }
+
+            // Release the results whose last consumer has run. A released result has no pixels left, so an input that
+            // the primitive names again releases nothing.
+            foreach (int input in inputs)
+            {
+                if (input >= 0 && lastUse[input] == i)
+                {
+                    live -= pixels[input];
+                    pixels[input] = 0;
+                }
+            }
+
+            if (i == lastGraphic && graphicAlive)
+            {
+                live -= sourcePixels;
+                graphicAlive = false;
+            }
+
+            if (i == lastAlpha && alphaAlive)
+            {
+                live -= sourcePixels;
+                alphaAlive = false;
+            }
+        }
+
+        return peak;
     }
 
     /// <summary>

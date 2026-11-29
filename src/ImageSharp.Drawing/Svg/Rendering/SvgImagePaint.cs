@@ -54,6 +54,6 @@ internal sealed class SvgImagePaint : SvgDeferredPaint
         => new SvgImagePaint(this.Texture, this.TextureToUser, this.Nearest, this.Opacity * opacity);
 
     /// <inheritdoc/>
-    protected override Brush? Resolve(Matrix3x2 transform)
+    protected override Brush? Resolve(Matrix3x2 transform, Configuration configuration)
         => new SvgTextureBrush(this.Texture, this.TextureToUser, WrapMode.Clamp, this.Nearest, this.Opacity);
 }

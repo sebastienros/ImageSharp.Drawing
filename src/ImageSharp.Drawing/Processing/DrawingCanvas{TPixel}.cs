@@ -2573,6 +2573,8 @@ public sealed class DrawingCanvas<TPixel> : DrawingCanvas
         // Clipping is resolved from the ordered begin/end-clip stream, which the canvas anchors
         // at the state's destination offset. Glyph render locations only move the glyph geometry;
         // they never re-anchor the clip stack, so no per-operation clip translation is required.
+        // The brush stays in the coordinates of the canvas: it moves by the destination offset of the state, not by the
+        // glyph position that the destination offset of the command also carries.
         if (pen is null)
         {
             return new PathCompositionSceneCommand(
@@ -2584,7 +2586,7 @@ public sealed class DrawingCanvas<TPixel> : DrawingCanvas
                     state.TargetBounds,
                     destinationOffset,
                     state.Layer,
-                    subPixelOffset));
+                    subPixelOffset) with { BrushOffset = state.DestinationOffset });
         }
 
         return new StrokePathCompositionSceneCommand(
@@ -2598,7 +2600,10 @@ public sealed class DrawingCanvas<TPixel> : DrawingCanvas
                 pen,
                 state.Layer is not null,
                 state.Layer,
-                subPixelOffset));
+                subPixelOffset)
+            {
+                BrushOffset = state.DestinationOffset,
+            });
     }
 
     /// <summary>

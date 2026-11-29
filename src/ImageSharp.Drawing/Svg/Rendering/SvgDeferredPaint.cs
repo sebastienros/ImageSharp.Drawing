@@ -14,9 +14,9 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// <para>
 /// The resolve stage stores a deferred paint where a draw node holds its fill brush or its pen brush, so the render node
 /// keeps its size and every rule that treats paints alike (opacity push-down, bounds, culling) still applies. The emitter
-/// replaces the paint with a real brush through <see cref="Resolve(Brush?, in Matrix4x4)"/> and
-/// <see cref="Resolve(Pen?, in Matrix4x4)"/> right before it records the command. A deferred paint is never given to the
-/// canvas itself.
+/// replaces the paint with a real brush through <see cref="Resolve(Brush?, in Matrix4x4, Configuration)"/> and
+/// <see cref="Resolve(Pen?, in Matrix4x4, Configuration)"/> right before it records the command. A deferred paint is never
+/// given to the canvas itself.
 /// </para>
 /// <para>
 /// A deferred paint is immutable and is shared between concurrent renders of its document. Whatever it caches for those
@@ -42,9 +42,10 @@ internal abstract class SvgDeferredPaint : Brush
     /// </summary>
     /// <param name="brush">The brush of the node, which can be a deferred paint.</param>
     /// <param name="transform">The canvas transform of the node: from its user space to device space.</param>
+    /// <param name="configuration">The configuration of the canvas that draws the node.</param>
     /// <returns>The brush, or <see langword="null"/> when the paint paints nothing at this transform.</returns>
-    public static Brush? Resolve(Brush? brush, in Matrix4x4 transform)
-        => brush is SvgDeferredPaint deferred ? deferred.Resolve(ToAffine(transform)) : brush;
+    public static Brush? Resolve(Brush? brush, in Matrix4x4 transform, Configuration configuration)
+        => brush is SvgDeferredPaint deferred ? deferred.Resolve(ToAffine(transform), configuration) : brush;
 
     /// <summary>
     /// Returns the pen of a draw node, with a deferred stroke paint resolved for the transform of the node. A pen whose
@@ -52,15 +53,16 @@ internal abstract class SvgDeferredPaint : Brush
     /// </summary>
     /// <param name="pen">The pen of the node.</param>
     /// <param name="transform">The canvas transform of the node: from its user space to device space.</param>
+    /// <param name="configuration">The configuration of the canvas that draws the node.</param>
     /// <returns>The pen, or <see langword="null"/> when the stroke paints nothing at this transform.</returns>
-    public static Pen? Resolve(Pen? pen, in Matrix4x4 transform)
+    public static Pen? Resolve(Pen? pen, in Matrix4x4 transform, Configuration configuration)
     {
         if (pen?.StrokeFill is not SvgDeferredPaint deferred)
         {
             return pen;
         }
 
-        Brush? brush = deferred.Resolve(ToAffine(transform));
+        Brush? brush = deferred.Resolve(ToAffine(transform), configuration);
         if (brush is null)
         {
             return null;
@@ -86,8 +88,9 @@ internal abstract class SvgDeferredPaint : Brush
     /// Creates the brush for one draw command.
     /// </summary>
     /// <param name="transform">The affine part of the canvas transform of the node: from its user space to device space.</param>
+    /// <param name="configuration">The configuration of the canvas that draws the node.</param>
     /// <returns>The brush in the user space of the node, or <see langword="null"/> when nothing is painted.</returns>
-    protected abstract Brush? Resolve(Matrix3x2 transform);
+    protected abstract Brush? Resolve(Matrix3x2 transform, Configuration configuration);
 
     /// <inheritdoc/>
     public override BrushRenderer<TPixel> CreateRenderer<TPixel>(

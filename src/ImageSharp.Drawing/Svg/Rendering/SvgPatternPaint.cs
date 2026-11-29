@@ -70,7 +70,7 @@ internal sealed class SvgPatternPaint : SvgDeferredPaint
             this.Opacity);
 
     /// <inheritdoc/>
-    protected override Brush? Resolve(Matrix3x2 transform)
+    protected override Brush? Resolve(Matrix3x2 transform, Configuration configuration)
     {
         Matrix3x2 tileToDevice = this.TileToUser * transform;
         SizeF size = this.Tile.Size;
@@ -113,7 +113,7 @@ internal sealed class SvgPatternPaint : SvgDeferredPaint
             }
         }
 
-        SvgTexture texture = this.Tile.GetTexture(pixelWidth, pixelHeight);
+        SvgTexture texture = this.Tile.GetTexture(pixelWidth, pixelHeight, configuration);
 
         // Texel space to tile space, then to the user space of the shape. The canvas adds the device transform.
         Matrix3x2 textureToUser = Matrix3x2.CreateScale(size.Width / pixelWidth, size.Height / pixelHeight) * this.TileToUser;

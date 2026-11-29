@@ -212,6 +212,7 @@ public sealed partial class SvgDocument
             limits.MaxNestingDepth,
             limits.MaxCharactersFromEntities,
             options.UserStyleSheet,
-            limits.MaxTextCharacters);
+            limits.MaxTextCharacters,
+            limits.MaxSelectorTableBytes);
     }
 }

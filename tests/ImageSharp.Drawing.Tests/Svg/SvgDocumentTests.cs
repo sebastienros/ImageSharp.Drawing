@@ -333,6 +333,8 @@ public class SvgDocumentTests
         Assert.Equal(64L * 1024 * 1024, limits.MaxImagePixels);
         Assert.Equal(4096 * 4096, limits.MaxPatternTilePixels);
         Assert.Equal(4096 * 4096, limits.MaxFilterPixels);
+        Assert.Equal(16L * 4096 * 4096, limits.MaxFilterTotalPixels);
+        Assert.Equal(64L * 1024 * 1024, limits.MaxSelectorTableBytes);
     }
 
     [Fact]
@@ -346,6 +348,8 @@ public class SvgDocumentTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new SvgLimits { MaxImagePixels = 0 });
         Assert.Throws<ArgumentOutOfRangeException>(() => new SvgLimits { MaxPatternTilePixels = -1 });
         Assert.Throws<ArgumentOutOfRangeException>(() => new SvgLimits { MaxFilterPixels = 0 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SvgLimits { MaxFilterTotalPixels = 0 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SvgLimits { MaxSelectorTableBytes = 0 });
     }
 
     [Fact]

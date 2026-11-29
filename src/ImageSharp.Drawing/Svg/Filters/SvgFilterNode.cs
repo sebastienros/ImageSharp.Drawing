@@ -15,11 +15,16 @@ internal sealed class SvgFilterNode
     /// <param name="content">The content, or <see langword="null"/> when the element has nothing to draw.</param>
     /// <param name="graphs">The filters, in the order in which they apply; at least one.</param>
     /// <param name="maxPixels">The largest number of pixels of one result, from <see cref="SvgLimits.MaxFilterPixels"/>.</param>
-    public SvgFilterNode(SvgDocument? content, SvgFilterGraph[] graphs, int maxPixels)
+    /// <param name="maxTotalPixels">
+    /// The largest number of pixels of the images that a run keeps alive at the same time, from
+    /// <see cref="SvgLimits.MaxFilterTotalPixels"/>.
+    /// </param>
+    public SvgFilterNode(SvgDocument? content, SvgFilterGraph[] graphs, int maxPixels, long maxTotalPixels)
     {
         this.Content = content;
         this.Graphs = graphs;
         this.MaxPixels = maxPixels;
+        this.MaxTotalPixels = maxTotalPixels;
     }
 
     /// <summary>
@@ -41,4 +46,10 @@ internal sealed class SvgFilterNode
     /// run at draw time, so the node carries the limit of the document.
     /// </summary>
     public int MaxPixels { get; }
+
+    /// <summary>
+    /// Gets the largest number of pixels of the images that one run keeps alive at the same time. A filter that would
+    /// need more runs at a lower resolution.
+    /// </summary>
+    public long MaxTotalPixels { get; }
 }

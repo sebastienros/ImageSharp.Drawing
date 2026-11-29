@@ -580,16 +580,9 @@ public sealed partial class DefaultDrawingBackend : IDrawingBackend
         Rectangle readRect = item.InputRect;
         readRect.Offset(-item.ReadOffset.X, -item.ReadOffset.Y);
 
-        // Layer targets store their pixels at a layer-local origin, so the absolute source
-        // rectangle must be translated before reading; the root target already reads absolute.
-        if (item.OwnerLayer is not null)
-        {
-            readRect = new Rectangle(
-                readRect.X - target.AbsoluteLeft,
-                readRect.Y - target.AbsoluteTop,
-                readRect.Width,
-                readRect.Height);
-        }
+        // The source rectangle is absolute. Every target stores its pixels from its own absolute origin: a layer target
+        // from the layer bounds, and the root target from the bounds of the frame.
+        readRect.Offset(-target.AbsoluteLeft, -target.AbsoluteTop);
 
         if (item.Effect is { ProcessesRows: true } effect)
         {

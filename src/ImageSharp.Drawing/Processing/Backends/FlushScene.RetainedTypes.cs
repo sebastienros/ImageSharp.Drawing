@@ -553,8 +553,8 @@ internal sealed partial class FlushScene
         /// </summary>
         /// <param name="operation">The image processing operation.</param>
         /// <param name="effect">The layer effect that the operation implements, or <see langword="null"/> for a direct Apply operation.</param>
-        /// <param name="inputRect">The canvas-local rectangle containing the source pixels supplied to the operation.</param>
-        /// <param name="outputRect">The canvas-local bounds within which the processed pixels are written.</param>
+        /// <param name="inputRect">The absolute rectangle containing the source pixels supplied to the operation.</param>
+        /// <param name="outputRect">The absolute bounds within which the processed pixels are written.</param>
         /// <param name="readOffset">The offset subtracted from <paramref name="inputRect"/> when reading the source pixels.</param>
         /// <param name="brushOffset">The offset used by the runtime image brush.</param>
         /// <param name="graphicsOptions">The graphics options used by the apply item.</param>
@@ -606,12 +606,12 @@ internal sealed partial class FlushScene
         public LayerEffect? Effect { get; }
 
         /// <summary>
-        /// Gets the canvas-local rectangle containing the source pixels supplied to the operation.
+        /// Gets the absolute rectangle containing the source pixels supplied to the operation.
         /// </summary>
         public Rectangle InputRect { get; }
 
         /// <summary>
-        /// Gets the canvas-local bounds within which the processed pixels are written.
+        /// Gets the absolute bounds within which the processed pixels are written.
         /// </summary>
         public Rectangle OutputRect { get; }
 

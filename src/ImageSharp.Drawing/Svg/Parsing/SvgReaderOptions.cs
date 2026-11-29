@@ -16,18 +16,21 @@ internal readonly struct SvgReaderOptions
     /// <param name="maxCharactersFromEntities">The maximum number of characters that entity expansion may produce.</param>
     /// <param name="userStyleSheet">The CSS text of the user style sheet, or <see langword="null"/> for none.</param>
     /// <param name="maxTextCharacters">The maximum number of characters of character data inside <c>text</c> elements.</param>
+    /// <param name="maxSelectorTableBytes">The maximum number of bytes of the tables of the selector matcher.</param>
     public SvgReaderOptions(
         int maxElements,
         int maxNestingDepth,
         long maxCharactersFromEntities,
         string? userStyleSheet = null,
-        int maxTextCharacters = 1_000_000)
+        int maxTextCharacters = 1_000_000,
+        long maxSelectorTableBytes = SvgLimits.DefaultMaxSelectorTableBytes)
     {
         this.MaxElements = maxElements;
         this.MaxNestingDepth = maxNestingDepth;
         this.MaxCharactersFromEntities = maxCharactersFromEntities;
         this.UserStyleSheet = userStyleSheet;
         this.MaxTextCharacters = maxTextCharacters;
+        this.MaxSelectorTableBytes = maxSelectorTableBytes;
     }
 
     /// <summary>
@@ -64,4 +67,10 @@ internal readonly struct SvgReaderOptions
     /// white space processing, from <see cref="SvgLimits.MaxTextCharacters"/>.
     /// </summary>
     public int MaxTextCharacters { get; }
+
+    /// <summary>
+    /// Gets the maximum number of bytes of the memo and position tables that matching the style sheets keeps, from
+    /// <see cref="SvgLimits.MaxSelectorTableBytes"/>.
+    /// </summary>
+    public long MaxSelectorTableBytes { get; }
 }

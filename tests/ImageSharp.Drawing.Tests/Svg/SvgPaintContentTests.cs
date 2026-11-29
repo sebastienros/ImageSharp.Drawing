@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.Drawing.Processing.Backends;
@@ -221,6 +222,76 @@ public class SvgPaintContentTests
         Assert.Equal(255, image[10, 50].R);
         Assert.Equal(255, image[10, 50].A);
         Assert.Equal(0, image[90, 50].A);
+    }
+
+    /// <summary>
+    /// The renders that a document keeps of its pattern tiles stay within <see cref="SvgPatternTileStore.MaxPixels"/> in
+    /// total, whatever the number of patterns: up to the bound every render is kept, and one more render drops the least
+    /// recently used one. A draw after a render was dropped renders the tile again and draws the same pixels.
+    /// </summary>
+    /// <param name="count">The number of patterns, each with a tile of 1024 x 1024 pixels.</param>
+    [Theory]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(40)]
+    public void DrawSvg_KeptPatternTilesStayWithinTheBoundOfTheDocument(int count)
+    {
+        const int Size = 1024;
+        StringBuilder svg = new(SvgOpen + $" width=\"{Size}\" height=\"{Size}\">");
+        for (int i = 0; i < count; i++)
+        {
+            svg.Append(CultureInfo.InvariantCulture, $"<pattern id=\"p{i}\" width=\"{Size}\" height=\"{Size}\" patternUnits=\"userSpaceOnUse\">")
+                .Append(CultureInfo.InvariantCulture, $"<rect x=\"{i * 20}\" width=\"10\" height=\"10\" fill=\"#c00\"/></pattern>")
+                .Append(CultureInfo.InvariantCulture, $"<rect width=\"{Size}\" height=\"{Size}\" fill=\"url(#p{i})\"/>");
+        }
+
+        SvgDocument document = SvgDocument.Parse(svg.Append("</svg>").ToString(), new SvgLoadOptions { CacheScenes = false });
+        using Image<Rgba32> first = new(Size, Size);
+        first.Mutate(x => x.Paint(canvas => canvas.DrawSvg(document, PointF.Empty)));
+
+        long tilePixels = (long)Size * Size;
+        long kept = document.PatternTiles!.KeptPixels;
+        Assert.Equal(Math.Min(count, SvgPatternTileStore.MaxPixels / tilePixels) * tilePixels, kept);
+
+        using Image<Rgba32> second = new(Size, Size);
+        second.Mutate(x => x.Paint(canvas => canvas.DrawSvg(document, PointF.Empty)));
+        Assert.Equal(kept, document.PatternTiles.KeptPixels);
+        ImageComparer.Exact.VerifySimilarity(first, second);
+    }
+
+    /// <summary>
+    /// A pattern tile renders with the configuration of the draw that asks for it: the working buffers of the tile render
+    /// come from the allocator of that draw, and the pixels are those of a draw with the default configuration.
+    /// </summary>
+    [Fact]
+    public void DrawSvg_PatternTileRendersWithTheConfigurationOfTheDraw()
+    {
+        string svg = SvgOpen + " width=\"200\" height=\"200\">"
+            + "<pattern id=\"p\" patternUnits=\"userSpaceOnUse\" width=\"50\" height=\"40\">"
+            + "<circle cx=\"20\" cy=\"20\" r=\"15\" fill=\"#08f\" stroke=\"#c00\" stroke-width=\"3\"/></pattern>"
+            + "<rect width=\"200\" height=\"200\" fill=\"url(#p)\"/></svg>";
+
+        SvgDocument expectedDocument = SvgDocument.Parse(svg, new SvgLoadOptions { CacheScenes = false });
+        using Image<Rgba32> expected = new(200, 200);
+        expected.Mutate(x => x.Paint(canvas => canvas.DrawSvg(expectedDocument, PointF.Empty)));
+
+        // The first draw renders the tile, the second uses the kept render. Each draw has an allocator of its own, so the
+        // buffers that the canvas pools per allocator are the same in both, and only the buffers of the tile differ.
+        SvgDocument document = SvgDocument.Parse(svg, new SvgLoadOptions { CacheScenes = false });
+        int[] counts = new int[2];
+        for (int i = 0; i < 2; i++)
+        {
+            TestMemoryAllocator allocator = new();
+            Configuration configuration = Configuration.Default.Clone();
+            configuration.MemoryAllocator = allocator;
+            configuration.MaxDegreeOfParallelism = 1;
+            using Image<Rgba32> actual = new(configuration, 200, 200);
+            actual.Mutate(configuration, x => x.Paint(canvas => canvas.DrawSvg(document, PointF.Empty)));
+            counts[i] = allocator.AllocationLog.Count;
+            ImageComparer.Exact.VerifySimilarity(expected, actual);
+        }
+
+        Assert.True(counts[0] > counts[1], $"draw that renders the tile: {counts[0]} buffers; draw with the kept tile: {counts[1]}");
     }
 
     /// <summary>

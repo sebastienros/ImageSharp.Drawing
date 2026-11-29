@@ -32,11 +32,12 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// Every result is clamped to the range 0 to 1. A primitive whose four functions are the identity is a pass-through.
 /// </para>
 /// <para>
-/// Each function is sampled into a table of 256 entries, one per 8-bit level. The primitive is a color filter: it reads
-/// each input pixel unpremultiplied in floating point, converts it to the color space of the primitive, looks every
-/// channel up with linear interpolation between the two nearest entries, and converts to the output color space. An
-/// input that is an exact 8-bit level, which is every opaque pixel computed in sRGB, takes the exact function value; other
-/// inputs interpolate, which is exact for <c>identity</c>, <c>linear</c>, and <c>table</c> between their breakpoints.
+/// The primitive is a color filter: it reads each input pixel unpremultiplied in floating point, converts it to the color
+/// space of the primitive, maps every channel, and converts to the output color space. A <c>discrete</c> function is
+/// evaluated exactly on that value. The other functions are sampled into a table of 256 entries, one per 8-bit level,
+/// and looked up with linear interpolation between the two nearest entries. An input that is an exact 8-bit level, which
+/// is every opaque pixel computed in sRGB, takes the exact function value; other inputs interpolate, which is exact for
+/// <c>linear</c> and <c>table</c> between their breakpoints and close for <c>gamma</c> with an exponent of at least 1.
 /// </para>
 /// </remarks>
 internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
@@ -46,21 +47,41 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
     /// </summary>
     private const int TableSize = 256;
 
-    // The tables of R, G, B, and A, in that order; null for a channel whose function is the identity.
+    // The tables of R, G, B, and A, in that order; null for a channel whose function is the identity. A channel whose
+    // function is discrete holds its steps instead of a table.
     private readonly float[]?[] tables;
+    private readonly bool[] discrete;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SvgFeComponentTransfer"/> class whose functions are all sampled into
+    /// tables.
+    /// </summary>
+    /// <param name="input">The input index.</param>
+    /// <param name="tables">
+    /// The four tables of R, G, B, and A, made by <see cref="CreateTable"/>, <see cref="CreateLinear"/>, or
+    /// <see cref="CreateGamma"/>; <see langword="null"/> for the identity. At least one is not <see langword="null"/>.
+    /// </param>
+    internal SvgFeComponentTransfer(int input, float[]?[] tables)
+        : this(input, tables, new bool[4])
+    {
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SvgFeComponentTransfer"/> class.
     /// </summary>
     /// <param name="input">The input index.</param>
     /// <param name="tables">
-    /// The four tables of R, G, B, and A, made by <see cref="CreateTable"/>, <see cref="CreateDiscrete"/>,
-    /// <see cref="CreateLinear"/>, or <see cref="CreateGamma"/>; <see langword="null"/> for the identity. At least one is
-    /// not <see langword="null"/>.
+    /// The four tables of R, G, B, and A, made by <see cref="CreateTable"/>, <see cref="CreateLinear"/>, or
+    /// <see cref="CreateGamma"/>, or the steps of <see cref="CreateDiscrete"/>; <see langword="null"/> for the identity. At
+    /// least one is not <see langword="null"/>.
     /// </param>
-    internal SvgFeComponentTransfer(int input, float[]?[] tables)
+    /// <param name="discrete">For each of the four channels, whether its entry holds the steps of a discrete function.</param>
+    internal SvgFeComponentTransfer(int input, float[]?[] tables, bool[] discrete)
         : base([input])
-        => this.tables = tables;
+    {
+        this.tables = tables;
+        this.discrete = discrete;
+    }
 
     /// <inheritdoc/>
     public override bool HandlesColorSpaces => true;
@@ -76,6 +97,7 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
         primitive = null;
         SvgElementTree tree = context.Tree;
         float[]?[] tables = new float[4][];
+        bool[] discrete = new bool[4];
         bool any = false;
         for (int child = tree.GetFirstChild(context.Element); child >= 0; child = tree.GetNextSibling(child))
         {
@@ -94,7 +116,7 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
             }
 
             // A later child of the same channel replaces an earlier one, even when the later one is the identity.
-            tables[channel] = CreateFunction(context, child);
+            tables[channel] = CreateFunction(context, child, out discrete[channel]);
         }
 
         foreach (float[]? table in tables)
@@ -107,7 +129,7 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
             return SvgFilterBuildResult.PassThrough;
         }
 
-        primitive = new SvgFeComponentTransfer(context.GetInput(context.Attributes.In), tables);
+        primitive = new SvgFeComponentTransfer(context.GetInput(context.Attributes.In), tables, discrete);
         return SvgFilterBuildResult.Created;
     }
 
@@ -142,24 +164,24 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
     }
 
     /// <summary>
-    /// Samples a <c>discrete</c> transfer function.
+    /// Creates the steps of a <c>discrete</c> transfer function: the table values, clamped to the range 0 to 1.
     /// </summary>
+    /// <remarks>
+    /// A step function is not sampled into a table of 8-bit levels, because a lookup with interpolation would blend two
+    /// steps for every input between two levels (every color in <c>linearRGB</c> and every translucent pixel), and a
+    /// lookup of the nearest level would move the step edges by up to half a level. <see cref="Step"/> evaluates it exactly.
+    /// </remarks>
     /// <param name="values">The table values; at least one.</param>
-    /// <returns>The table.</returns>
+    /// <returns>The steps.</returns>
     internal static float[] CreateDiscrete(ReadOnlySpan<float> values)
     {
-        float[] table = new float[TableSize];
-        int n = values.Length;
-        for (int i = 0; i < TableSize; i++)
+        float[] steps = new float[values.Length];
+        for (int i = 0; i < steps.Length; i++)
         {
-            // C in [k/n, (k+1)/n); C = 1 takes the last value. The level i covers C = i / 255 exactly, and k is computed
-            // in integers so that a level on a boundary, such as 85 of 255 for n = 3, falls in the upper interval. The
-            // product runs in 64 bits: a list of more than 8.4 million values would overflow 32 bits at level 255.
-            int k = (int)Math.Min((long)i * n / (TableSize - 1), n - 1);
-            table[i] = Math.Clamp(values[k], 0F, 1F);
+            steps[i] = Math.Clamp(values[i], 0F, 1F);
         }
 
-        return table;
+        return steps;
     }
 
     /// <summary>
@@ -210,6 +232,7 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
         float[]? g = this.tables[1];
         float[]? b = this.tables[2];
         float[]? a = this.tables[3];
+        bool[] discrete = this.discrete;
         SvgColorInterpolation inputSpace = input.ColorSpace;
         SvgColorInterpolation space = context.ColorSpace;
         SvgColorInterpolation outputSpace = context.OutputColorSpace;
@@ -223,7 +246,11 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
                 // A transparent pixel is transparent black, which the functions map like any other color: a table on
                 // alpha can make it visible.
                 Vector4 color = SvgFilterColor.Convert(SvgFilterColor.Unpremultiply(row[x]), inputSpace, space);
-                color = new Vector4(Lookup(r, color.X), Lookup(g, color.Y), Lookup(b, color.Z), Lookup(a, color.W));
+                color = new Vector4(
+                    Apply(r, discrete[0], color.X),
+                    Apply(g, discrete[1], color.Y),
+                    Apply(b, discrete[2], color.Z),
+                    Apply(a, discrete[3], color.W));
                 row[x] = SvgFilterColor.Premultiply(SvgFilterColor.Convert(color, space, outputSpace));
             }
         }
@@ -234,10 +261,12 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
     /// </summary>
     /// <param name="context">The build context.</param>
     /// <param name="element">The <c>feFuncR</c>, <c>feFuncG</c>, <c>feFuncB</c>, or <c>feFuncA</c> element.</param>
-    /// <returns>The table, or <see langword="null"/> for the identity.</returns>
-    private static float[]? CreateFunction(SvgFilterBuildContext context, int element)
+    /// <param name="discrete">When this method returns, whether the result holds the steps of a discrete function.</param>
+    /// <returns>The table or the steps, or <see langword="null"/> for the identity.</returns>
+    private static float[]? CreateFunction(SvgFilterBuildContext context, int element, out bool discrete)
     {
         string type = context.TryGetValue(element, SvgAttributeId.Type, out SvgFilterAttributeValue value) ? value.Text : string.Empty;
+        discrete = false;
         switch (type)
         {
             case "table":
@@ -251,7 +280,8 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
                     return null;
                 }
 
-                return type == "table" ? CreateTable(values) : CreateDiscrete(values);
+                discrete = type == "discrete";
+                return discrete ? CreateDiscrete(values) : CreateTable(values);
             }
 
             case "linear":
@@ -269,6 +299,38 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
                 // identity, and a missing or invalid type, which takes the initial value.
                 return null;
         }
+    }
+
+    /// <summary>
+    /// Maps a channel through the function of a channel.
+    /// </summary>
+    /// <param name="table">The table or the steps, or <see langword="null"/> for the identity.</param>
+    /// <param name="discrete">Whether <paramref name="table"/> holds the steps of a discrete function.</param>
+    /// <param name="value">The channel in the range 0 to 1.</param>
+    /// <returns>The mapped channel.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Apply(float[]? table, bool discrete, float value)
+        => discrete ? Step(table!, value) : Lookup(table, value);
+
+    /// <summary>
+    /// Evaluates a discrete transfer function exactly: with n steps, C in [k/n, (k+1)/n) gives step k, and C = 1 gives the
+    /// last step.
+    /// </summary>
+    /// <remarks>
+    /// The input of an opaque pixel in sRGB is a level i / 255 in single precision. When it is a step boundary, such as
+    /// 85 / 255 = 1/3 for three steps, its product with n is rounded up to the integer or just above it, so the level falls
+    /// in the upper interval, as the function requires.
+    /// </remarks>
+    /// <param name="steps">The steps; at least one.</param>
+    /// <param name="value">The channel in the range 0 to 1.</param>
+    /// <returns>The mapped channel.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Step(float[] steps, float value)
+    {
+        // The minimum is taken in integers: for a list of more than 2^24 steps, n - 1 has no exact single-precision value.
+        int n = steps.Length;
+        int k = Math.Min((int)(Math.Clamp(value, 0F, 1F) * n), n - 1);
+        return steps[k];
     }
 
     /// <summary>

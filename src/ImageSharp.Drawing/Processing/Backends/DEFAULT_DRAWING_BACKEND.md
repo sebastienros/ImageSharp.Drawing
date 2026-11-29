@@ -333,7 +333,7 @@ An apply item runs a caller-supplied image processor over a path region as part 
 
 `ExecuteApplyItem`:
 
-1. copies the covered target rectangle into a temporary `Image<TPixel>`
+1. copies the covered target rectangle into a temporary `Image<TPixel>`; the rectangle of the item is absolute (scene creation moves the canvas rectangle by the destination offset of the command, which is not zero on a region canvas), and the copy subtracts the absolute origin of the current target, which is the frame for the root target and the layer bounds for a scoped layer
 2. runs the recorded operation through `Mutate`
 3. writes the processed pixels back through an `ImageBrush` driven by the apply item's retained coverage, in parallel over the item's row bands
 

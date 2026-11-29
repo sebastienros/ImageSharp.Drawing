@@ -329,6 +329,89 @@ public class SvgSelectorTests
         Assert.False(StyleOf(tree, "r").IsSpecified(SvgPropertyId.Fill));
     }
 
+    // Rules whose "of S" lists are written the same way share one position table, so 500 such rules over 20,000 elements
+    // cost about as much as one. With a table of 8 bytes per element for each rule, the load allocated 84 MB.
+    [Theory]
+    [InlineData(":nth-child(1 of rect)")]
+    [InlineData(":nth-last-child(2n of rect)")]
+    public void Matching_ManyRulesWithTheSameOfList_AllocateOneTable(string selector)
+    {
+        StringBuilder svg = new("<style>");
+        for (int i = 0; i < 500; i++)
+        {
+            svg.Append(selector).Append(" { stroke-width: 2 }");
+        }
+
+        svg.Append("</style>");
+        for (int i = 0; i < 20_000; i++)
+        {
+            svg.Append("<rect/>");
+        }
+
+        string text = svg.ToString();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        SvgElementTree tree = Read(text);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // The whole load of this document allocates about 7 MB with a shared table.
+        Assert.InRange(allocated, 1, 20L * 1024 * 1024);
+        // Element 0 is the root, 1 the style element, and 2 the first rectangle, which both selectors match.
+        Assert.True(tree.GetStyle(2).IsSpecified(SvgPropertyId.StrokeWidth));
+    }
+
+    // Every kind of table is shared by rules with an equal part: the "of S" positions, the memo of a functional
+    // pseudo-class with a combinator in its arguments, and the memo of a subsequent-sibling scan. 500 rules over 1,000
+    // elements then fit a selector table limit of 32 KB, which holds one table of each kind (8 bytes or a quarter byte per
+    // element) and the sibling positions (20 bytes per element), and not 500 memo tables of a quarter byte per element.
+    [Theory]
+    [InlineData(":nth-child(1 of rect)")]
+    [InlineData(":nth-child(odd of :is(svg > rect))")]
+    [InlineData("rect ~ rect")]
+    [InlineData(":not(svg > style) ~ rect")]
+    public void Matching_ManyRulesWithTheSamePart_ShareOneTable(string selector)
+    {
+        StringBuilder svg = new("<svg xmlns=\"http://www.w3.org/2000/svg\"><style>");
+        for (int i = 0; i < 500; i++)
+        {
+            svg.Append(selector).Append(" { stroke-width: 2 }");
+        }
+
+        svg.Append("</style>");
+        for (int i = 0; i < 1_000; i++)
+        {
+            svg.Append("<rect/>");
+        }
+
+        string text = svg.Append("</svg>").ToString();
+        SvgDocument.Parse(text, new SvgLoadOptions { Limits = new SvgLimits { MaxSelectorTableBytes = 32 * 1024 } });
+    }
+
+    // The tables of different "of S" lists count against SvgLimits.MaxSelectorTableBytes. One list over the root, the
+    // style element, and 1,000 rectangles takes 8 bytes per element: at the limit the document loads, one byte below it
+    // fails.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Matching_TablesStayWithinTheSelectorTableLimit(int belowLimit)
+    {
+        StringBuilder svg = new("<svg xmlns=\"http://www.w3.org/2000/svg\"><style>:nth-child(1 of rect) { fill: blue }</style>");
+        for (int i = 0; i < 1_000; i++)
+        {
+            svg.Append("<rect/>");
+        }
+
+        string text = svg.Append("</svg>").ToString();
+        SvgLoadOptions options = new() { Limits = new SvgLimits { MaxSelectorTableBytes = (8 * 1_002) + belowLimit } };
+        if (belowLimit == 0)
+        {
+            Assert.NotNull(SvgDocument.Parse(text, options));
+        }
+        else
+        {
+            Assert.Throws<InvalidImageContentException>(() => SvgDocument.Parse(text, options));
+        }
+    }
+
     // Deep nesting is rejected without deep recursion.
     [Fact]
     public void Parsing_DeepNestingDoesNotOverflowTheStack()

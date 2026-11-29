@@ -572,7 +572,7 @@ public class SvgFilterTests
 
         SvgRenderNode[] nodes = first.Nodes.ToArray();
         SvgFilterNode node = first.Filters[nodes[0].FilterIndex];
-        SvgFilterNode chain = new(node.Content, [node.Graphs[0], second.Filters[0].Graphs[0]], node.MaxPixels);
+        SvgFilterNode chain = new(node.Content, [node.Graphs[0], second.Filters[0].Graphs[0]], node.MaxPixels, node.MaxTotalPixels);
         SvgDocument document = new(nodes, first.Transforms.ToArray(), first.Size, first.ViewBox, new RectangleF(0, 0, 20, 20), default, 0, SvgLimits.DefaultMaxLayerPixels, [chain]);
 
         using Image<Rgba32> image = new(20, 20);
@@ -653,6 +653,27 @@ public class SvgFilterTests
             + "<rect width=\"20\" height=\"20\" fill=\"rgb(128, 0, 0)\" filter=\"url(#f)\"/>");
 
         AssertPixel(new Rgba32(expected, 0, 0, 255), image[10, 10]);
+    }
+
+    // discrete "0 0.5 1" is a step function of the exact input (Filter Effects 1: k/n <= C < (k+1)/n gives v_k), also when
+    // the input lies between two 8-bit levels, which is every color in linearRGB and every translucent pixel.
+    // sRGB 156 is linear 0.3324, below 1/3, so step 0; sRGB 157 is linear 0.3371, step 0.5, which is sRGB 188. A
+    // translucent rgb(170) at opacity 0.5 is stored premultiplied as 85 of alpha 128, so its color is 85 / 128 = 0.664,
+    // below 2/3: step 0.5, 128 (Chromium draws 128). A table lookup with interpolation blended the steps: 167 and 171.
+    // Chromium draws 187 for sRGB 156: it rounds the linear value to the 8-bit level 85, which is exactly 1/3.
+    [Theory]
+    [InlineData("linearRGB", 156, 1F, 0, 255)]
+    [InlineData("linearRGB", 157, 1F, 188, 255)]
+    [InlineData("sRGB", 85, 1F, 128, 255)]
+    [InlineData("sRGB", 170, 0.5F, 128, 128)]
+    public void ComponentTransfer_DiscreteIsAStepFunctionOfTheExactInput(string space, int level, float opacity, byte expected, byte alpha)
+    {
+        using Image<Rgba32> image = Render(
+            $"<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\" color-interpolation-filters=\"{space}\"><feComponentTransfer>"
+            + "<feFuncR type=\"discrete\" tableValues=\"0 0.5 1\"/></feComponentTransfer></filter>"
+            + FormattableString.Invariant($"<rect width=\"20\" height=\"20\" fill=\"rgb({level}, 0, 0)\" fill-opacity=\"{opacity}\" filter=\"url(#f)\"/>"));
+
+        AssertPixel(new Rgba32(expected, 0, 0, alpha), image[10, 10]);
     }
 
     [Fact]
