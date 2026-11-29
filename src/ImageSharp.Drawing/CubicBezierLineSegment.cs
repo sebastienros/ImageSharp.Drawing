@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Drawing.Helpers;
 
 namespace SixLabors.ImageSharp.Drawing;
@@ -216,10 +217,25 @@ public sealed class CubicBezierLineSegment : ILineSegment
                 output.Add((PointF)p0);
             }
 
-            SubdivideAndAppend(0F, 1F, p0, p3, p0, p1, p2, p3, ref output, 0);
+            // A control point that is not finite, for example after an overflow in the arc conversion or in a
+            // transform, gives a curve without a shape. Its flatness test never passes, so the subdivision would
+            // run to the depth limit and produce about two million points. Such a curve keeps only its end points.
+            if (IsFinite(p0) && IsFinite(p1) && IsFinite(p2) && IsFinite(p3))
+            {
+                SubdivideAndAppend(0F, 1F, p0, p3, p0, p1, p2, p3, ref output, 0);
+            }
+
             output.Add((PointF)p3);
         }
     }
+
+    /// <summary>
+    /// Returns whether both coordinates of a point are finite.
+    /// </summary>
+    /// <param name="point">The point.</param>
+    /// <returns><see langword="true"/> if neither coordinate is infinite or NaN.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsFinite(Vector2 point) => float.IsFinite(point.X) && float.IsFinite(point.Y);
 
     /// <summary>
     /// Recursively subdivides the scaled cubic segment, appending midpoints in left-to-right order.
@@ -261,7 +277,9 @@ public sealed class CubicBezierLineSegment : ILineSegment
         // Compare the curve midpoint with the midpoint of the candidate line. An S-shaped cubic
         // can cross its chord at the root midpoint while still bending on both sides. Subdivide the
         // root once before trusting this test so the two bends are tested separately.
-        Vector2 chordMid = (left + right) * 0.5F;
+        // Each end is halved before the sum, so two ends near the largest float do not overflow to infinity,
+        // which would fail the flatness test at every depth. Halving is exact, so the midpoint is the same value.
+        Vector2 chordMid = (left * 0.5F) + (right * 0.5F);
         if (depth > 0 && (mid - chordMid).LengthSquared() <= FlatnessSqrTolerance)
         {
             return;

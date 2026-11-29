@@ -24,4 +24,16 @@ public class BezierLineSegmentTests
         ArgumentOutOfRangeException error = Assert.Throws<ArgumentOutOfRangeException>(() => new CubicBezierLineSegment(
             [new PointF(0, 0)]));
     }
+
+    [Fact]
+    public void NonFiniteControlPoint_KeepsOnlyTheEndPoints()
+    {
+        // The flatness test cannot pass for such a curve, so a subdivision would run to its depth limit.
+        CubicBezierLineSegment segment = new(new Vector2(0, 0), new Vector2(float.PositiveInfinity, 0), new Vector2(10, float.NaN), new Vector2(20, 0));
+
+        PointF[] points = new PointF[segment.LinearVertexCount(Vector2.One)];
+        segment.CopyTo(points, skipFirstPoint: false, Vector2.One);
+
+        Assert.Equal([new PointF(0, 0), new PointF(20, 0)], points);
+    }
 }

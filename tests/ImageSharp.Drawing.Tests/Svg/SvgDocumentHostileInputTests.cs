@@ -169,6 +169,56 @@ public class SvgDocumentHostileInputTests
         Assert.Equal(255, image[5, 5].A);
     }
 
+    /// <summary>
+    /// Path data and stroke values at the ends of the float range render in bounded time: an arc whose radius or start
+    /// point is near the largest float, dashes far from the origin that are shorter than the spacing of the coordinates
+    /// there, and a dash pattern on a stroke width near the smallest float.
+    /// </summary>
+    /// <param name="viewBox">The view box of the document.</param>
+    /// <param name="content">The content of the document.</param>
+    [Theory]
+    [InlineData("0 0 200 200", "<path d=\"M10 80 A 3.4e38 20 15 1 0 80 90\" fill=\"none\" stroke=\"navy\" stroke-width=\"4\" stroke-dasharray=\"5 2\"/>")]
+    [InlineData("0 0 200 200", "<path d=\"M10 3.4e38 A 30 20 15 1 0 80 90\" fill=\"none\" stroke=\"navy\" stroke-width=\"4\" stroke-dasharray=\"5 2\"/>")]
+    [InlineData("100000000 0 200 200", "<path d=\"M100000000 50 h100\" stroke=\"black\" stroke-width=\"2\" stroke-dasharray=\"1\"/>")]
+    [InlineData("5000000 5000000 200 200", "<path d=\"M5000000 5000050 h100 v50\" fill=\"none\" stroke=\"black\" stroke-width=\"0.5\" stroke-dasharray=\"0.1\"/>")]
+    [InlineData("0 0 200 200", "<rect x=\"1\" y=\"2\" width=\"198\" height=\"196\" stroke=\"black\" stroke-width=\"1e-45\" stroke-dasharray=\"7 3 2\" stroke-dashoffset=\"4\"/>")]
+    public void ExtremePathAndDashValues_RenderInBoundedTime(string viewBox, string content)
+    {
+        byte[] data = Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\" viewBox=\"{viewBox}\">{content}</svg>");
+
+        // These documents made the dash walker loop forever, so the render runs apart from the test thread.
+        Task<int> render = Task.Run(() => RenderOrInvalid(data));
+
+        Assert.True(render.Wait(TimeSpan.FromSeconds(60)));
+    }
+
+    /// <summary>
+    /// A path with many line commands and a marker resolves on a thread with a small stack: the stack use of the marker
+    /// vertices does not grow with the number of commands.
+    /// </summary>
+    [Fact]
+    public void ManyLineCommandsWithAMarker_ResolveOnASmallStack()
+    {
+        StringBuilder path = new("M0 0");
+        for (int i = 1; i <= 100_000; i++)
+        {
+            path.Append(" L").Append(i % 20).Append(' ').Append(i % 19);
+        }
+
+        byte[] data = Encoding.UTF8.GetBytes(
+            Open
+            + "<marker id=\"m\" markerWidth=\"2\" markerHeight=\"2\"><rect width=\"2\" height=\"2\"/></marker>"
+            + $"<path d=\"{path}\" fill=\"none\" stroke=\"black\" marker-start=\"url(#m)\"/></svg>");
+
+        // 100,000 line commands at 16 bytes of stack each would need 1.6 MB.
+        int rendered = 0;
+        Thread thread = new(() => rendered = RenderOrInvalid(data), 256 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.Equal(1, rendered);
+    }
+
     private static int RenderOrInvalid(byte[] data)
     {
         try

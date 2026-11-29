@@ -236,6 +236,15 @@ internal sealed partial class SvgResolver
             SvgRenderNode copy = node;
             copy.TransformIndex = this.GetTransformIndex(transforms[node.TransformIndex] * outer);
             copy.Bounds = TransformBounds(node.Bounds, outer);
+            if (node.Kind == SvgRenderNodeKind.Filter)
+            {
+                // A filter node indexes the filters of its own document. The filter moves into the list of this
+                // document, which TakeFilters reads when the nodes are taken.
+                List<SvgFilterNode> filters = this.filterNodes ??= [];
+                filters.Add(document.Filters[node.FilterIndex]);
+                copy.FilterIndex = filters.Count - 1;
+            }
+
             this.nodes.Add(copy);
         }
 
@@ -309,8 +318,11 @@ internal sealed partial class SvgResolver
                 SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreAncillary,
             };
             ImageInfo info = Image.Identify(options, stream);
+
+            // The pixels are copied into one array, so an image with more pixels than an array holds is refused as
+            // well, whatever the pixel limit.
             long pixels = (long)info.Width * info.Height;
-            if (info.Width <= 0 || info.Height <= 0 || pixels > this.MaxImagePixels - this.decodedImagePixels)
+            if (info.Width <= 0 || info.Height <= 0 || pixels > Array.MaxLength || pixels > this.MaxImagePixels - this.decodedImagePixels)
             {
                 return null;
             }

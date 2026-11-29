@@ -370,6 +370,10 @@ internal sealed partial class SvgResolver
         List<MarkerSegment> segments = this.markerSegments ??= [];
         segments.Clear();
         IReadOnlyList<ILineSegment> lineSegments = path.LineSegments;
+
+        // One stack buffer for every linear segment: a stack allocation inside the loop would stay until the method
+        // returns, so a path with many line commands would grow the stack with each of them.
+        Span<PointF> stackPoints = stackalloc PointF[64];
         for (int i = 0; i < lineSegments.Count; i++)
         {
             switch (lineSegments[i])
@@ -390,7 +394,7 @@ internal sealed partial class SvgResolver
                 {
                     // A linear segment can hold a polyline; each point after the first ends a segment.
                     int count = linear.LinearVertexCount(Vector2.One);
-                    Span<PointF> points = count <= 64 ? stackalloc PointF[count] : new PointF[count];
+                    Span<PointF> points = count <= stackPoints.Length ? stackPoints[..count] : new PointF[count];
                     linear.CopyTo(points, false, Vector2.One);
                     for (int j = 1; j < count; j++)
                     {

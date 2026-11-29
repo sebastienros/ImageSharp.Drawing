@@ -100,6 +100,32 @@ public class SvgFilterIntegrationTests
         }
     }
 
+    /// <summary>
+    /// A filtered element inside an SVG document that an <c>image</c> element embeds keeps its own filter, also when the
+    /// outer document has a filter of its own before or after it.
+    /// </summary>
+    /// <param name="before">Outer content before the image, in the right half.</param>
+    /// <param name="after">Outer content after the image, in the right half.</param>
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("<filter id=\"b\"><feFlood flood-color=\"#0000ff\"/></filter><rect x=\"110\" y=\"10\" width=\"80\" height=\"80\" filter=\"url(#b)\"/>", "")]
+    [InlineData("", "<filter id=\"b\"><feFlood flood-color=\"#0000ff\"/></filter><rect x=\"110\" y=\"10\" width=\"80\" height=\"80\" filter=\"url(#b)\"/>")]
+    public void Filter_InsideAnEmbeddedDocument_KeepsItsFilter(string before, string after)
+    {
+        const string embedded = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">"
+            + "<filter id=\"f\"><feFlood flood-color=\"#008000\"/></filter>"
+            + "<rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"red\" filter=\"url(#f)\"/></svg>";
+
+        string href = "data:image/svg+xml;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(embedded));
+        using Image<Rgba32> image = Render(before + $"<image width=\"100\" height=\"100\" href=\"{href}\"/>" + after);
+
+        Assert.Equal(new Rgba32(0, 128, 0, 255), image[50, 50]);
+        if (before.Length + after.Length > 0)
+        {
+            Assert.Equal(new Rgba32(0, 0, 255, 255), image[150, 50]);
+        }
+    }
+
     private static Image<Rgba32> Render(string content)
     {
         SvgDocument document = SvgDocument.Parse(SvgOpen + content + "</svg>");
