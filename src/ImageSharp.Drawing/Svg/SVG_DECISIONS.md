@@ -4,14 +4,13 @@ Date: 28 November 2026. State of the code: commit `80aa272` of the SVG branch of
 
 This register lists the choices that the SVG work made without an answer from the user. On 28 November 2026 the user asked to "Document the choices you made that were pending for my answers and keep them. So we can decide to revisit in a future session." So every choice in Part A stays as implemented. Each entry stands alone: it says what was decided, why, what the other option would change, where the choice lives in the code and the tests, and what to check to reverse it. A later session can revisit one entry without the others.
 
-The register has four parts:
+The register has three parts:
 
 - **Part A**: choices that the assistant made where the user was asked, or should have been asked, and gave no answer. Each entry has a stable identifier (D1, D2, ...). Identifiers are not reused.
-- **Part B**: decisions that the user made. They are not open; they are listed so that a reader can tell the two kinds apart.
-- **Part C**: improvements that were proposed and not built.
-- **Part D**: defects of upstream code that are tracked as issues in the fork, and what the SVG code does around each one.
+- **Part B**: improvements that were proposed and not built.
+- **Part C**: defects of upstream code that are tracked as issues in the fork, and what the SVG code does around each one.
 
-Sources: `SVG_DESIGN.md` (the section numbers below refer to it), the plans `SVG_IMPLEMENTATION*.md`, the code under `src/ImageSharp.Drawing/Svg/` and the tests under `tests/ImageSharp.Drawing.Tests/Svg/`, the reports that the assistant gave the user, and the answers of the user. "Not analysed" means that no source states the effect; it was not estimated for this register. A sentence marked "(inference)" is a reading of the sources, not a statement of them.
+Sources: `SVG_DESIGN.md` (the section numbers below refer to it), the code under `src/ImageSharp.Drawing/Svg/` and the tests under `tests/ImageSharp.Drawing.Tests/Svg/`, the reports that the assistant gave the user, and the answers of the user. "Not analysed" means that no source states the effect; it was not estimated for this register. A sentence marked "(inference)" is a reading of the sources, not a statement of them.
 
 ## Part A: Choices Made Without an Answer from the User
 
@@ -22,10 +21,10 @@ The status of every entry in this part is "chosen by the assistant, not confirme
 #### D1. The rule for open rendering choices
 
 - **Question**: when the specifications leave a rendering case open, or when the specification and the browsers disagree, which behaviour does the renderer follow?
-- **Choice**: the specification first; where the specification leaves a choice, the rendered output of Chromium (the oracle in `tests/SvgTools/`, used as a black box). The plans state the rule (for example `SVG_IMPLEMENTATION_PHASE4.md`, "Decide each case from the specification first, then check Chromium with the oracle"), and `SVG_DESIGN.md` 15.1 and 16.1 describe it.
-- **Reason**: the user said "follow what skia/netvips do" on 25 November 2026, about the corners of rounded rectangles (Part B). The plans had already chosen Chromium as the oracle for new reference images (`SVG_IMPLEMENTATION.md` section 6.1). Chromium renders the whole feature set, and its output can be produced for every test document; Svg.Skia and librsvg do not render all of it (section 4.2).
+- **Choice**: the specification first; where the specification leaves a choice, the rendered output of Chromium (the oracle in `tests/SvgTools/`, used as a black box). `SVG_DESIGN.md` 15.1 and 16.1 describe the rule.
+- **Reason**: the user said "follow what skia/netvips do" on 25 November 2026, about the corners of rounded rectangles. The plans of the work had already chosen Chromium as the oracle for new reference images. Chromium renders the whole feature set, and its output can be produced for every test document; Svg.Skia and librsvg do not render all of it (section 4.2).
 - **Alternative**: decide open cases by the output of Svg.Skia and NetVips (librsvg). Where those two disagree with each other or do not support a feature, a further rule would be needed. The effect on output and on the conformance count is not analysed.
-- **Where**: the plans `SVG_IMPLEMENTATION_PHASE2.md` to `SVG_IMPLEMENTATION_PHASE5.md`; code comments that say "as Chromium" or "as in Chromium" throughout `src/ImageSharp.Drawing/Svg/`; the tables of `SVG_DESIGN.md` 16.4 and 17.4.
+- **Where**: code comments that say "as Chromium" or "as in Chromium" throughout `src/ImageSharp.Drawing/Svg/`; the tables of `SVG_DESIGN.md` 16.4 and 17.4.
 - **To revisit**: confirm or replace the rule. Each later entry of this part that says "as Chromium" would then need a check against the new rule. Not analysed further.
 - **Status**: chosen by the assistant, not confirmed by the user. The rule is in the plans from 25 November 2026. The reports to the user referred to it as "your rule" (inference: the assistant read the user's words about rounded corners as a general rule; the user did not object, and did not confirm it).
 
@@ -121,7 +120,7 @@ The status of every entry in this part is "chosen by the assistant, not confirme
 - **Alternative**: render as Chromium does: −3 passing tests (16.4).
 - **Where**: `src/ImageSharp.Drawing/Svg/Filters/SvgFeImage.cs` and the cycle checks of the resolve stage; `SVG_DESIGN.md` 16.4 (row "An `feImage` cycle drops the element that closes it").
 - **To revisit**: three passing `feImage` tests would fail (16.4).
-- **Status**: the user decided "keep the spec for the phase 4 filter rules" on 26 November 2026 (Part B). This rule is listed in the same table, but the specification does not settle it, so it is not clear that the decision covers it (inference). Listed here so that it can be confirmed.
+- **Status**: the user decided "keep the spec for the phase 4 filter rules" on 26 November 2026. This rule is listed in the same table, but the specification does not settle it, so it is not clear that the decision covers it (inference). Listed here so that it can be confirmed.
 
 #### D11. `feTurbulence` from the W3C reference code
 
@@ -130,7 +129,7 @@ The status of every entry in this part is "chosen by the assistant, not confirme
 - **Reason**: the reference code defines the output, so it cannot be rewritten from the text alone. With the SVG 1.1 table every turbulence render of the suite matches the Chromium oracle within one or two 8-bit levels; with the newer table the noise is a different pattern.
 - **Alternative**: the setup of Filter Effects 1; the output of every turbulence test and of the FilterChain benchmark document would change (not analysed further).
 - **Where**: `src/ImageSharp.Drawing/Svg/Filters/SvgFeTurbulence.cs` (class remarks); `THIRD-PARTY-NOTICES` (section "W3C specifications"); `SVG_DESIGN.md` 16.1.
-- **To revisit**: unresolved: SVG 1.1 was published under the older W3C document license, and the notice links the current W3C software and document license. Whether the terms of SVG 1.1 permit this use was not checked. The user's decision on Chromium-derived code (Part B) did not cover W3C reference code.
+- **To revisit**: unresolved: SVG 1.1 was published under the older W3C document license, and the notice links the current W3C software and document license. Whether the terms of SVG 1.1 permit this use was not checked. The user's decision on Chromium-derived code did not cover W3C reference code.
 - **Status**: chosen by the assistant, not confirmed by the user; reported on 26 November 2026 ("check that if the exact terms matter to you"), no answer.
 
 #### D12. Color conversions from the CSS Color 4 sample code
@@ -145,7 +144,7 @@ The status of every entry in this part is "chosen by the assistant, not confirme
 
 ### Phase 5: the specification against Chromium (`SVG_DESIGN.md` 17.4)
 
-The rows of 17.4 that the user decided are in Part B. Of the other rows, these are not entries: `font-feature-settings` with a value above 1 and `"calt" 0` are limits of SixLabors.Fonts (Part D, issue 10); `currentColor` inside `color-mix()` is a known gap (17.7); `Identify` went with the decoder. Each entry below is one row; "Fail" and "If changed" are the counts of 17.4, which are 0 for every row here, so no conformance test changes state for any of them.
+The rows of 17.4 that the user decided are not entries of this part. Of the other rows, these are not entries: `font-feature-settings` with a value above 1 and `"calt" 0` are limits of SixLabors.Fonts (Part C, issue 10); `currentColor` inside `color-mix()` is a known gap (17.7); `Identify` went with the decoder. Each entry below is one row; "Fail" and "If changed" are the counts of 17.4, which are 0 for every row here, so no conformance test changes state for any of them.
 
 #### D13. `ch`
 
@@ -293,7 +292,7 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 
 - **Question**: may the reference images that change because of the unassociated gradient interpolation be replaced?
 - **Choice**: `fluent-moose` and `fluent-soft-ice-cream` were replaced after a comparison with the Chromium oracle: 0.366% → 0.193% and 0.124% → 0.098% from the oracle. (`root-stretch` changed by the corner decision, which the user made.)
-- **Reason**: the user ordered the gradient change ("make the gradient option public", Part B); the new images are closer to Chromium.
+- **Reason**: the user ordered the gradient change ("make the gradient option public"); the new images are closer to Chromium.
 - **Alternative**: revert the two images; then the gradient change would fail those two tests.
 - **Where**: `tests/Images/ReferenceOutput/Svg/SvgRenderTests/DrawSvg_Corpus_fluent-moose.png`, `DrawSvg_Corpus_fluent-soft-ice-cream.png`; `SVG_DESIGN.md` 14.
 - **To revisit**: nothing to do unless the user wants the old images; the report said "say if you want those reverted".
@@ -302,8 +301,8 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 #### D28. Core rounded rectangles and path arcs stay unchanged
 
 - **Question**: should the core `RoundedRectanglePolygon` and the arcs of SVG path data (`A` commands), which flatten once in their own space, be fixed in core code?
-- **Choice**: no core change. SVG `rect` builds its corners from cubic curves (Part B); path data arcs still go through `ArcLineSegment` and can look polygonal when a small shape is scaled up.
-- **Reason**: the report of 25 November 2026 said "that is a core change for you to decide". Later the defect was filed in the fork (Part D, issue 3), following the user's instruction to file upstream defects there.
+- **Choice**: no core change. SVG `rect` builds its corners from cubic curves; path data arcs still go through `ArcLineSegment` and can look polygonal when a small shape is scaled up.
+- **Reason**: the report of 25 November 2026 said "that is a core change for you to decide". Later the defect was filed in the fork (Part C, issue 3), following the user's instruction to file upstream defects there.
 - **Alternative**: convert arcs of path data to cubic curves in the SVG code, or fix `ArcLineSegment` in core.
 - **Where**: `src/ImageSharp.Drawing/Svg/Resolve/SvgResolver.cs` (`CreateRect`); `SVG_DESIGN.md` 14.3.
 - **To revisit**: a change of the arcs would change the reference images of documents with arcs; not analysed.
@@ -339,7 +338,7 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 - **Alternative**: `Fill(Pen, IPath)` for every case: simpler code, one reference image fails, visible polygons under enlargement. Fork issue 2 holds the reproduction for upstream.
 - **Where**: `src/ImageSharp.Drawing/Svg/Rendering/SvgEmitter.cs` (the stroke branch with `GetMaxScale`); `SVG_DESIGN.md` 7 and 20.3.
 - **To revisit**: when upstream fixes issue 2 (upstream issue https://github.com/SixLabors/ImageSharp.Drawing/issues/439), use `Fill(Pen, IPath)` for every case and check `DrawSvg_Feature root-stretch` and the probe of 20.3. A comment at the branch in `SvgEmitter.cs` names the issue and the lines to remove.
-- **Status**: chosen by the assistant, not confirmed by the user; 27 November 2026. The user's rule "follow the requests from the maintainer" asks to report trade-offs such as a loss of quality; this was reported, and the user confirmed the split on 29 November 2026 (Part B).
+- **Status**: chosen by the assistant, not confirmed by the user; 27 November 2026. The user's rule "follow the requests from the maintainer" asks to report trade-offs such as a loss of quality; this was reported, and the user confirmed the split on 29 November 2026.
 
 #### D32. The side of an image whose size the document sets is limited to 65,535 pixels
 
@@ -355,7 +354,7 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 
 - **Question**: may the local copy of the SixLabors.Fonts bidirectional algorithm differ from its source?
 - **Choice**: the copy changes three places that took quadratic time, without changing the results: rule W2, the joining of level runs into isolating run sequences, and the search for the run after an isolate (a binary search instead of a linear one). It gives the levels of all 91,707 cases of the Unicode `BidiCharacterTest.txt`.
-- **Reason**: the user allowed the copy with a comment that names the source (Part B). The unchanged copy made 200,000 bidirectional control characters with 100,000 letters take about 6 s; now about 0.3 s (15.5).
+- **Reason**: the user allowed the copy with a comment that names the source. The unchanged copy made 200,000 bidirectional control characters with 100,000 letters take about 6 s; now about 0.3 s (15.5).
 - **Alternative**: an exact copy of the source, so that it can be compared with upstream line by line; the quadratic cost would return.
 - **Where**: `src/ImageSharp.Drawing/Svg/Text/Bidi/BidiAlgorithm.cs` (comments at the changed places); `THIRD-PARTY-NOTICES`; `SvgTextDirectionTests`; `SVG_DESIGN.md` 15.4 and 15.5.
 - **To revisit**: the copy is to be removed when SixLabors.Fonts exposes the levels (fork issue 9); then the cost depends on the upstream code.
@@ -412,8 +411,8 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 - **Reason**: the gains in allocation or time on the other documents, as reported in each section.
 - **Alternative**: revert the attempt.
 - **Where**: `SVG_DESIGN.md` 19.3 and 19.5, the per-attempt tables.
-- **To revisit**: measure the named cell again with the method of `SVG_IMPLEMENTATION_PHASE7.md` section 2.
-- **Status**: chosen by the assistant, not confirmed by the user; 27 and 28 November 2026. The CssFeatures load slowdown of Z6 is not here: the user decided it (Part B).
+- **To revisit**: measure the named cell again with short alternating runs (`SVG_DESIGN.md` 21.1).
+- **Status**: chosen by the assistant, not confirmed by the user; 27 and 28 November 2026. The CssFeatures load slowdown of Z6 is not here: the user decided it.
 
 #### D39. No bound on the memory of the pattern tile cache
 
@@ -450,7 +449,7 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 #### D42. Default values of `SvgLimits` and `SvgLoadOptions`
 
 - **Question**: which defaults do the public limits and options have?
-- **Choice**: the table below. Only the default of `MaxLayerPixels` was decided by the user (Part B); no decision of the user is recorded for the others.
+- **Choice**: the table below. Only the default of `MaxLayerPixels` was decided by the user; no decision of the user is recorded for the others.
 - **Reason**: the documentation of each property; where `SVG_DESIGN.md` gives a reason, it is in the table.
 - **Alternative**: other values; each is a public default, so a change is visible to every caller.
 - **Where**: `src/ImageSharp.Drawing/Svg/SvgLimits.cs`, `src/ImageSharp.Drawing/Svg/SvgLoadOptions.cs`, `src/ImageSharp.Drawing/Svg/SvgGenericFontFamilies.cs`; `SVG_DESIGN.md` 6, 10, 13 item 5.
@@ -463,11 +462,11 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 | `SvgLimits.MaxNodes` | 1,000,000 | `feImage` content counts against it (16.5) |
 | `SvgLimits.MaxNestingDepth` | 512 | |
 | `SvgLimits.MaxCharactersFromEntities` | 1,048,576 (2^20) | Internal entities stay enabled with this cap, because Illustrator exports use them (10) |
-| `SvgLimits.MaxImagePixels` | 67,108,864 (64 × 1024 × 1024) | Also bounds `SvgDocument.Render` at the intrinsic size (user decision, Part B) |
+| `SvgLimits.MaxImagePixels` | 67,108,864 (64 × 1024 × 1024) | Also bounds `SvgDocument.Render` at the intrinsic size (decided by the user) |
 | `SvgLimits.MaxPatternTilePixels` | 16,777,216 (4096 × 4096) | |
 | `SvgLimits.MaxTextCharacters` | 1,000,000 | |
 | `SvgLimits.MaxFilterPixels` | 16,777,216 (4096 × 4096) | Per buffer of a filter run (16.5) |
-| `SvgLimits.MaxLayerPixels` | 268,435,456 (16 × 4096 × 4096) | Decided by the user (Part B) |
+| `SvgLimits.MaxLayerPixels` | 268,435,456 (16 × 4096 × 4096) | Decided by the user |
 | `SvgLoadOptions.Dpi` | 96 | |
 | `SvgLoadOptions.CurrentColor` | `Color.Black` | |
 | `SvgLoadOptions.Languages` | `en` | Not the culture of the machine (D7) |
@@ -476,7 +475,7 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 | `SvgLoadOptions.FallbackFontFamilies` | empty | |
 | `SvgLoadOptions.GenericFontFamilies` | serif: Times New Roman, Times, Noto Serif, DejaVu Serif, Liberation Serif; sans-serif: Arial, Helvetica, Noto Sans, DejaVu Sans, Liberation Sans; monospace: Courier New, Courier, Noto Mono, DejaVu Sans Mono, Liberation Mono; cursive: Comic Sans MS, Apple Chancery, URW Chancery L; fantasy: Impact, Papyrus, URW Bookman | |
 | `SvgLoadOptions.UserStyleSheet` | `null` | |
-| `SvgLoadOptions.ResourceBaseDirectory` | `null`: no file access, `data:` URIs only | The strict contract was kept by the user (Part B) |
+| `SvgLoadOptions.ResourceBaseDirectory` | `null`: no file access, `data:` URIs only | The strict contract was kept by the user |
 
 Internal limits that are not options (constants in the code; `SVG_DESIGN.md` 10, 16.5, 17.5): a filter list of 32 entries (D8), a kernel of 256 entries (D9), `numOctaves` 9, a filter buffer side of 16,384 pixels and a standard deviation of 8,192 filter pixels, a specular exponent of 1 to 128, pattern and filter nesting with the full budget for 3 levels (half per further level), image nesting of 4 levels, 64 MiB of inflated `svgz` data, a side of 65,535 pixels for a size that the document sets (D32), a `var()` substitution of 32,768 characters and 16,777,216 substituted characters per document, `var()` nesting of 32, math function nesting of 32 with 256 terms and 65,536 math functions that mix units per document, color function nesting of 16.
 
@@ -486,7 +485,7 @@ Internal limits that are not options (constants in the code; `SVG_DESIGN.md` 10,
 
 - **Question**: when does a document keep the retained scene of a draw, how much may it keep, and is the cache on by default?
 - **Choice**: on by default (`SvgLoadOptions.CacheScenes` is `true`). The first draw with a state only notes the state; the second records a scene and keeps it; later draws replay it. A document keeps at most 4 scenes and 64 MB, and drops the least recently used scene first. A scene above the bound is not kept, and its state is noted so that it is not recorded again. A kept scene holds managed memory only and is never disposed; the garbage collector frees it with the document. A draw inside a clip, a layer, or a region, on a backend other than the CPU backend, or with an allocator that has an accumulative limit or that ImageSharp does not provide, does not use the cache.
-- **Reason**: the user named an option to turn the cache off, so the default is on (Part B, 28 November 2026). The other values are the assistant's: "the second draw" so that a document drawn once pays nothing (measured: a draw without the cache and a single load and render are not separated from before); 4 scenes so that a document drawn at a few sizes keeps one for each; 64 MB because the largest measured scene of the documents that the cache is for holds 9 MB at 4000 pixels, and the filter documents 36 to 47 MB (`SVG_DESIGN.md` 22.1).
+- **Reason**: the user named an option to turn the cache off, so the default is on (28 November 2026). The other values are the assistant's: "the second draw" so that a document drawn once pays nothing (measured: a draw without the cache and a single load and render are not separated from before); 4 scenes so that a document drawn at a few sizes keeps one for each; 64 MB because the largest measured scene of the documents that the cache is for holds 9 MB at 4000 pixels, and the filter documents 36 to 47 MB (`SVG_DESIGN.md` 22.1).
 - **Alternative**: off by default; other bounds; a bound for all documents of a process together instead of one per document (many loaded documents, each drawn twice or more, keep up to 64 MB each); public members for the bound and for emptying the cache (proposed in 22.1, not built).
 - **Where**: `src/ImageSharp.Drawing/Svg/Rendering/SvgSceneCache.cs` (`MaxScenes`, `MaxBytes`, `TryDraw`), `SvgSceneAllocator.cs`, `src/ImageSharp.Drawing/Svg/SvgLoadOptions.cs` (`CacheScenes`), `src/ImageSharp.Drawing/Processing/DrawingCanvas{TPixel}.cs` (`TryGetSceneTarget`, `RecordScene`); `tests/ImageSharp.Drawing.Tests/Svg/SvgSceneCacheTests.cs`; `SVG_DESIGN.md` 22.1.
 - **To revisit**: change the constants or the default of the option; `SvgSceneCacheTests` covers the bounds and the option. Known weakness: the bytes of a scene are counted as the managed bytes that the whole process allocated while the scene was recorded, less the working buffers that the recording released. Allocations of other threads during a recording make the count larger, so under heavy concurrent load a scene can be refused or dropped although it would fit. The count is never too small. A count from the recording alone was not built.
@@ -804,45 +803,9 @@ Internal limits that are not options (constants in the code; `SVG_DESIGN.md` 10,
 - **To revisit**: `table` and `gamma` also deviate from the exact function for inputs between levels (up to 3.4 levels for a table near a breakpoint that is not on a level, up to 102 levels for gamma with exponent 0.1 near 0, 4 levels at exponent 0.5; under 0.003 levels for exponents of 1 and above). Not changed: an exact gamma needs a power per channel per pixel.
 - **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
 
-## Part B: Decisions the User Made
+## Part B: Improvements Proposed and Not Built
 
-Only text that the user typed counts. The words are quoted where they are recorded.
-
-| Date | The user's words | What follows |
-|---|---|---|
-| 25 Nov 2026 | "Accepted design as recommended. Don't create issues or pr. Work in isolation." | The design of `SVG_DESIGN.md`; the core package under `src/ImageSharp.Drawing/Svg/`; the phase 1 cut. No issue or pull request in an upstream repository. |
-| 25 Nov 2026 | "We can steal the code for css from [the Jint repository] if that helps" | CSS code may come from Jint; it is credited in `THIRD-PARTY-NOTICES`. |
-| 25 Nov 2026 | "I commit after review" (an answer to a question) | The main session reviews each package and commits it; agents do not commit. |
-| 25 Nov 2026 | "relist the 10 filter lines as recommended, keep the others as is" | The ten `feConvolveMatrix` tests that passed by accident were listed as failing. "The others" kept the strict `ResourceBaseDirectory` contract, so the image file tests of the suite stay refused (inference: this is the item that the same report recommended to keep). |
-| 25 Nov 2026 | "make the gradient option public" | A public gradient option in the core library; replaced in Upstream Sync 1 by the upstream form, `AlphaRepresentation` (20). |
-| 25 Nov 2026 | "Use bezier if this is the best thing for rounded corners in general (follow what skia/netvips do)" | SVG `rect` corners are cubic curves (`SvgResolver.CreateRect`); `root-stretch` was replaced. See D1 for the general rule. |
-| 26 Nov 2026 | "Reimplement the Chromium-derived code so we don't need to license it." | The text-on-path and `textLength` code was rewritten; agents read no source of other renderers (`SVG_IMPLEMENTATION_PHASE4.md`). |
-| 26 Nov 2026 | "we can file an issue in SixLabors.Fonts to expose the necessary Bidi algorithm publicly, and in the meantime copy it locally with a comment referencing the source" (recorded in the project notes) | `src/ImageSharp.Drawing/Svg/Text/Bidi` is a temporary copy with a comment that names the source; the issue went to the fork (Part D, issue 9). The changes to the copy are D33. |
-| 26 Nov 2026 | "managed allocations might not be a good comparison measurement since skia and netvips are native libraries. Only use these as absolute value reference." | Managed allocation is reported for ImageSharp.Drawing only, as an absolute value; memory between renderers is compared by peak process memory (18.3). |
-| 26 Nov 2026 | A request to "schedule ... a task that focus on improving performance for the scenarios where skia and netvips are faster, and the cases where memory allocations are a concern" | Phase 6. |
-| 26 Nov 2026 | "relist them as expected failures" | The two CSS geometry tests are listed `fail specification:` (17.2, 17.4). |
-| 26 Nov 2026 | "keep ex at half the font size" | `ex` is 0.5 em (17.4). |
-| 26 Nov 2026 | "keep MaxLayerPixels default as is" | 268,435,456 pixels (17.4). |
-| 26 Nov 2026 | "reuse MaxImagePixels, no separate MaxOutputPixels" | One limit bounds embedded images and the output of `Render` at the intrinsic size (17.4). |
-| 26 Nov 2026 | "keep the spec for the phase 4 filter rules" | The rules of 16.4 that follow the specification over Chromium stay (17.4). See D10 for the one rule that the specification does not settle. |
-| 26 Nov 2026 | "draw text inside embedded SVG images and relist the test" | Text in embedded SVG images draws with the outer font settings; `structure/image/embedded-svg-with-text` is listed `fail reference:` (17.4). |
-| 26 Nov 2026 | "We need to verify this assumption or our numbers are incorrect. We should also validate how many iterations we do of renderings" | The Skia filter cache was verified and the warmup corrected (18.9). |
-| 27 Nov 2026 | "follow the requests from the maintainer" | Upstream Sync 1: the upstream gradient option, `Fill(Pen, IPath)`, `init` accessors, no decoder (20). D31 and D34 are the parts that the assistant chose inside it. |
-| 27 Nov 2026 | "files issues that you find for upstream in my own fork, include explanation, repro steps, and suggested fixes. Do not create them in the upstream repository" (recorded in the project notes); "file it in the fork like the others, assign severity and target tags for each issue" | Upstream defects are issues 1 to 14 of the fork, with a target and a severity label. The scale is D41. |
-| 27 Nov 2026 | (a finding that untrusted input can exploit) | One finding in SixLabors.Fonts was reported privately. |
-| 27 Nov 2026 | "If there are performance optimizations to apply in other ImageSharp products file an issue in our fork ..."; "schedule the perf investigations for the related project for later, ideally in a distinct cloud session, or once SVG is done" | A separate session for ImageSharp, Fonts, and PolygonClipper; not part of this register. |
-| 28 Nov 2026 | "We shouldn't have to run these samples for so long. I can't believe we get any more valid data." | Benchmark runs are kept short: the partial 4000-pixel matrix of 21, and the budget rule of `SVG_IMPLEMENTATION_PHASE7.md` section 2. |
-| 28 Nov 2026 | "Css feature load: keep the pulled array" | The pooled load tables stay, although the CssFeatures load is about 12% slower (19.5, 21.7). |
-| 28 Nov 2026 | "Document the choices you made that were pending for my answers and keep them." | This register. |
-| 28 Nov 2026 | "Start the performance investigations with the suggested improvements. Decide if they are with keeping (scene cache could be disaled with an option)." | Phase 7 (`SVG_IMPLEMENTATION_PHASE7.md`). The rule for keeping a change (its section 1) was written by the assistant under this instruction. |
-| 29 Nov 2026 | "fix both findings as follow-up packages" (after the report of R4) | Packages R5 (`opacity: inherit` under a layer) and R6 (the style cache for documents without custom properties), `SVG_IMPLEMENTATION_PHASE7.md` section 5. |
-| 29 Nov 2026 | "Do a code review and simplification. Fix all findings." | The code review of `SVG_DESIGN.md` 22.8: six passes, two fix packages, and a cleanup pass. The choices that the fixes needed are the entries D56 to D74 of Part A. |
-| 29 Nov 2026 | "fix the directory link gap" (after the security review, which reported that only a link of the file itself was checked) | A file reference follows every symbolic link and junction on its path, and loads only when the file that it reaches is inside the directory that `ResourceBaseDirectory` reaches (`SvgImageSource.GetRealPath`; test `SvgPaintContentTests.DrawSvg_ImageThroughADirectoryLinkLeavingBaseIsRefused`). Before, a directory link inside the base directory that pointed outside was followed: the code called it part of the directory that the caller chose. Not covered: a hard link to a file outside, and a link that changes between the check and the open. |
-| 29 Nov 2026 | "keep the split, but at a reference to https://github.com/SixLabors/ImageSharp.Drawing/issues/439 in the code to explain how to remove it when the issue is fixed" (after a check of each recommendation of the upstream owner's reply; the stroke recommendation was the one followed only in part) | D31 stays: `Fill(Pen, IPath)` for a transform that does not enlarge, the emitter's own outline for one that enlarges. The comment at that branch of `SvgEmitter.cs` names the upstream issue and says what to remove and what to check. |
-
-## Part C: Improvements Proposed and Not Built
-
-Phase 7 (`SVG_IMPLEMENTATION_PHASE7.md`) is investigating most of these now; this register does not describe its outcome. "Not in phase 7" means that the plan of phase 7 does not name the item.
+Phase 7 (`SVG_DESIGN.md` 22) took up most of these; the third column names its package, and section 22 gives the outcome. "Not in phase 7" means that phase 7 did not take the item up.
 
 | Proposal | Described in `SVG_DESIGN.md` | Phase 7 package |
 |---|---|---|
@@ -863,7 +826,7 @@ Phase 7 (`SVG_IMPLEMENTATION_PHASE7.md`) is investigating most of these now; thi
 | A clear of a whole-pixel rectangle that skips the coverage | 19.2 | Not in phase 7 |
 | A cheaper radial gradient position | 19.1 | Not in phase 7 |
 | Drawing the nodes of an embedded SVG image from the nested document instead of copying them per instance | 19.4, 19.5 | Not in phase 7 |
-| Pooling only the arrays without references in the load tables | 19.5 | Not in phase 7; the user decided to keep the pooled arrays (Part B) |
+| Pooling only the arrays without references in the load tables | 19.5 | Not in phase 7; the user decided to keep the pooled arrays |
 | `currentColor` inside `color-mix()`, relative colors, and `light-dark()` | 17.7 | Not in phase 7 (a feature, not performance) |
 | A fuzz target for `SvgDocument.Load` | 10 | Not in phase 7 |
 | `@supports`, `@namespace` prefixes in selectors, CSS nesting, and the `all` property | 22.8 ("Open after the review") | Found by the code review, not built (features) |
@@ -872,7 +835,7 @@ Phase 7 (`SVG_IMPLEMENTATION_PHASE7.md`) is investigating most of these now; thi
 | A math function that mixes a percentage with a font-relative length, computed at the declaring element (`stroke-dasharray`, `stroke-width`, `stroke-dashoffset`) | 22.8, D56 | Found by the code review, not built |
 | The apply rectangle of the WebGPU backend on a region canvas | 22.8, D68 | Found by the code review, not changed: the backend cannot run on the machine of the review |
 
-## Part D: Defects of Upstream Code Tracked as Issues in the Fork
+## Part C: Defects of Upstream Code Tracked as Issues in the Fork
 
 Each issue has a reproduction against upstream `main` and a suggested fix. Every issue has a target label (`upstream: ImageSharp.Drawing` or `upstream: Fonts`) and a severity label; the severity scale is D41. "Fixed on the branch" means that a commit of the SVG branch changes the core code.
 

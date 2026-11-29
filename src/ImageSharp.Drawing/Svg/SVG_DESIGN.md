@@ -1,6 +1,6 @@
 # SVG Rendering: Design Proposal
 
-Status: accepted. Phases 0 to 5 are implemented; section 14 lists the phase 2 results, section 15 the phase 3 (text) results, section 16 the phase 4 (filters) results, and section 17 the phase 5 (decoder, CSS, and SVG 2) results, each with its known gaps. Section 20 holds Upstream Sync 1: the merge of upstream `main` (ImageSharp 5, the gradient alpha representation, `Fill(Pen, IPath)`), the removal of the decoder at the request of the upstream owner, and `init` accessors on the option classes. The implementation plans are in `SVG_IMPLEMENTATION.md` (phases 0 and 1), `SVG_IMPLEMENTATION_PHASE2.md` to `SVG_IMPLEMENTATION_PHASE5.md`; phase 6 (performance) is planned in `SVG_IMPLEMENTATION_PHASE6.md` and in progress: section 18 holds its baseline (the comparison matrix, peak memory, the ranked targets, and their profiles).
+Status: accepted. Phases 0 to 5 are implemented; section 14 lists the phase 2 results, section 15 the phase 3 (text) results, section 16 the phase 4 (filters) results, and section 17 the phase 5 (decoder, CSS, and SVG 2) results, each with its known gaps. Section 20 holds Upstream Sync 1: the merge of upstream `main` (ImageSharp 5, the gradient alpha representation, `Fill(Pen, IPath)`), the removal of the decoder at the request of the upstream owner, and `init` accessors on the option classes. Phases 6 and 7 (performance) are done: section 18 holds the baseline (the comparison matrix, peak memory, the ranked targets, and their profiles), sections 19 and 21 the results of phase 6, and section 22 the results of phase 7 and of the code review.
 
 This document proposes static SVG rendering on top of `DrawingCanvas`. It covers scope, architecture, public API, performance design, benchmarks, and conformance tests. It compares the target feature set with the two renderers .NET users reach for today: NetVips (librsvg) and Skia.
 
@@ -277,7 +277,7 @@ These points came from reading the source before phase 1. The results after phas
 
 ### 7.3 Filters do not use the canvas layer effects
 
-Phase 4 planned to map `feGaussianBlur`, `feDropShadow`, and `feColorMatrix` to the public layer effects and to add a filter-graph `LayerEffect` for the rest. Reading the canvas code showed that a layer effect cannot give SVG results (`SVG_IMPLEMENTATION_PHASE4.md` section 2):
+Phase 4 planned to map `feGaussianBlur`, `feDropShadow`, and `feColorMatrix` to the public layer effects and to add a filter-graph `LayerEffect` for the rest. Reading the canvas code showed that a layer effect cannot give SVG results:
 
 - A layer effect works on a snapshot of the layer region that the CPU backend intersects with the canvas bounds, and it gets no origin. Filter primitives need their position in user space (subregions, `feTile`, `feTurbulence`, `feImage`, light positions), and a blur or an offset near the canvas edge must read content outside the canvas.
 - The snapshot is in device space; filter primitives work along the axes of the user space of the element, which under rotation or skew is not the device grid.
@@ -825,7 +825,7 @@ Phase 5 adds two needs to section 15.4: a way to turn off the default features t
 
 ## 18. Phase 6 Baseline
 
-This section is the measured state at the start of phase 6 (commit a8614c9): the comparison matrix, the peak memory of the processes, the ranked targets, a profile of each target, the answers to the open items of section 1 of `SVG_IMPLEMENTATION_PHASE6.md`, and the patterns of the ImageSharp source that apply. No product code changed for it.
+This section is the measured state at the start of phase 6 (commit a8614c9): the comparison matrix, the peak memory of the processes, the ranked targets, a profile of each target, the answers to the open items of the plan of phase 6, and the patterns of the ImageSharp source that apply. No product code changed for it.
 
 ### 18.1 Method
 
@@ -1659,7 +1659,7 @@ The peak of ImageSharp.Drawing fell most for Paris (457 → 385 MB at 1000 pixel
 
 ## 20. Upstream Sync 1
 
-The upstream owner answered the proposal on 27 November 2026 (discussion 435 of `SixLabors/ImageSharp.Drawing`), and the user decided to follow every request. Package U1 (`SVG_IMPLEMENTATION_UPSTREAM.md`) merged upstream `main` at `a4e94b8` into the branch (merge base `6f792ac`), moved the library to SixLabors.ImageSharp `5.0.0-alpha.0.38` (source commit `c6d486d7beecec05a8bc73b36cf4179c94fab82d`), replaced the gradient option of the branch with the one that upstream merged, removed the SVG decoder, made the option classes `init`-only, and uses `DrawingCanvas.Fill(Pen, IPath)` in the emitter where the output allows it.
+The upstream owner answered the proposal on 27 November 2026 (discussion 435 of `SixLabors/ImageSharp.Drawing`), and the user decided to follow every request. Package U1 merged upstream `main` at `a4e94b8` into the branch (merge base `6f792ac`), moved the library to SixLabors.ImageSharp `5.0.0-alpha.0.38` (source commit `c6d486d7beecec05a8bc73b36cf4179c94fab82d`), replaced the gradient option of the branch with the one that upstream merged, removed the SVG decoder, made the option classes `init`-only, and uses `DrawingCanvas.Fill(Pen, IPath)` in the emitter where the output allows it.
 
 ### 20.1 What changed
 
@@ -2025,7 +2025,7 @@ Performance and memory gaps that phase 6 leaves open, each with where it is desc
 
 ## 22. Phase 7 Results
 
-The packages of `SVG_IMPLEMENTATION_PHASE7.md`. Each subsection gives the analysis, the change, the measurements, and the decision by section 1 of that plan.
+The packages of phase 7. Each subsection gives the analysis, the change, the measurements, and the decision. The rule of the phase: a change is kept when the output is equal, a gain is separated from the noise, no loss is separated, and the memory that it holds is bounded.
 
 ### 22.1 Scene Cache
 
@@ -2279,7 +2279,7 @@ Package R4, measured on 28 and 29 November 2026 against commit 67ec8fe on the ma
 
 - *Measured alone* (a copy of the tree with item 1 only against the final tree, 4 rounds, CssFeatures): `LoadSvg` 10.6 → 10.2 ms (−3.4 ± 5.2%, n.s.), 5.60 → 5.36 MB in every round; `LoadAndRenderSvg.ImageSharp_SingleThreaded` at 1000 pixels 30.9 → 31.9 ms (+3.5 ± 4.1%, n.s., 8 rounds), 10.32 → 10.03 MB in every round. The gain is the allocation (245 KB, 4.4% of the load), which is the same in every round; the time is not separated either way.
 
-**What the profile shows next.** After item 1 (`perf` as above; not taken again after item 3): `SvgPropertyParser.TryParse` 13% of the samples (12% from `SubstituteVariables`), the read 10%, the stroker for the stroke boxes 7% (item 3 then removes the second box of each shape), the bounds of paths 4%. After items 1 and 3, the 2,401 parses of substituted values of one load have 466 distinct pairs of property and text: the same `calc()` text is parsed again for each of the 48 cards. A cache of the parsed result per property and text would answer 81% of them, and save the allocation of their math function terms. It was not built: the parser writes into the extension of the specified style that later declarations and the keyword marks change, so a cached result needs its own extension and a merge per declaration, and the table of math functions must be charged on a hit as in item 1; the gain is at most the 12% of the samples of the parse, less the lookups and the merges, so it is a proposal (register Part C).
+**What the profile shows next.** After item 1 (`perf` as above; not taken again after item 3): `SvgPropertyParser.TryParse` 13% of the samples (12% from `SubstituteVariables`), the read 10%, the stroker for the stroke boxes 7% (item 3 then removes the second box of each shape), the bounds of paths 4%. After items 1 and 3, the 2,401 parses of substituted values of one load have 466 distinct pairs of property and text: the same `calc()` text is parsed again for each of the 48 cards. A cache of the parsed result per property and text would answer 81% of them, and save the allocation of their math function terms. It was not built: the parser writes into the extension of the specified style that later declarations and the keyword marks change, so a cached result needs its own extension and a merge per declaration, and the table of math functions must be charged on a hit as in item 1; the gain is at most the 12% of the samples of the parse, less the lookups and the merges, so it is a proposal (register Part B).
 
 **Tests.** `SvgCssHostileDocumentTests.SubstitutionBudget_EndsAtTheSameCharacter_WhenStylesAreComputedAgain` (6 cases): documents whose substitutions charge exactly the budget or one character more, with each counted rectangle inside 0, 1, or 3 clipped groups, so that its style is computed 1, 3, or 7 times; the fill of the last rectangle, the last substitution, fits exactly or fails. `SubstitutionMathFunctions_EndAtTheSameExpression_WhenStylesAreComputedAgain` (2 cases): the same for the table of math functions (65,536 or 65,537 expressions, the clipped rectangles computed three times). Both passed on the start commit before the change and pass after it. `SvgCssVariableTests.Var_InBoxQueriesOfClipShapes_ResolvesAsLiteralValues`: a document with `var()` in nested clips, a layer, a nested viewport, and two `use` instances that substitute different values into the same element resolves to the nodes of the same document written with literal values (which has no style cache). A text dump of every node of every loaded document (paths, paints, pens, clips, transforms, filters) of the 1,848 SVG files under `tests/Images` and five inline documents (cycles, invalid values at computed-value time, fallbacks, the doubling chain, `use` instances) was equal to the start commit (a temporary test, removed).
 
@@ -2310,7 +2310,7 @@ The documents without custom properties allocate 8 bytes more per load: the refe
 
 **Found, not changed.**
 
-- *Box queries of nested clipped groups.* Each clipped group asks for the boxes of all its descendants, so the cost of the box queries grows with the number of shapes times the depth of the clipped groups above them, up to `SvgLimits.MaxNestingDepth` (the hostile case "stroke boxes of nested groups" covers it). In a document with custom properties the style cache now removes most of that cost: the style, the path, and the stroke box of a shape are computed once per parent style. A document without custom properties has no style cache and pays as before; using the cache for every document is a proposal (register Part C). The measured documents and their numbers went to the user with the hand-back report and are not recorded here. Package R6 built the proposal and kept the boxes of groups per style key as well, so the box queries no longer grow with the depth (22.6).
+- *Box queries of nested clipped groups.* Each clipped group asks for the boxes of all its descendants, so the cost of the box queries grows with the number of shapes times the depth of the clipped groups above them, up to `SvgLimits.MaxNestingDepth` (the hostile case "stroke boxes of nested groups" covers it). In a document with custom properties the style cache now removes most of that cost: the style, the path, and the stroke box of a shape are computed once per parent style. A document without custom properties has no style cache and pays as before; using the cache for every document is a proposal (register Part B). The measured documents and their numbers went to the user with the hand-back report and are not recorded here. Package R6 built the proposal and kept the boxes of groups per style key as well, so the box queries no longer grow with the depth (22.6).
 - *`opacity: inherit` under a layer.* A group whose opacity a layer applies (`isolation: isolate`, a mask, a blend mode, a coverage clip) gives its children a style with opacity 1 (`BeginComposite`), so a child with `opacity: inherit` gets 1 instead of the computed opacity of its parent; without the layer it gets the opacity of the parent. `<g opacity="0.5" style="isolation: isolate"><rect width="40" height="40" fill="green" opacity="inherit"/></g>` draws the rectangle at 50% in total, where CSS (the inherited value is the computed value of the parent, 0.5) gives 25%, as the same document without `isolation` draws it. This is cascade behaviour of the resolve, not of `var()`, and was not changed in R4. Package R5 fixed it, and the same defect under a filter (22.5).
 
 ### 22.5 `opacity: inherit` Under a Layer
@@ -2494,7 +2494,7 @@ Not changed, with the reason: the two `TransformBounds` (`SvgFilterEngine` has n
 
 **Open after the review.**
 
-- Not built, as proposals: `@supports`, `@namespace` prefixes in selectors, CSS nesting, and the `all` property (`SVG_DECISIONS.md` Part C).
+- Not built, as proposals: `@supports`, `@namespace` prefixes in selectors, CSS nesting, and the `all` property (`SVG_DECISIONS.md` Part B).
 - The `table` and `gamma` transfer functions keep their table of 256 levels: for values between two levels a `table` differs from the exact function by up to 3.4 levels near a breakpoint that is not on a level, and `gamma` with an exponent below 1 by more near zero (4 levels at 0.5). An exact `gamma` needs a power per channel and pixel.
 - No limit bounds the flattened points of a document; a document can still cost about 63 points per character of path data.
 - Arcs with a radius of 1e10 and above draw nothing, where Chromium draws their long sides.

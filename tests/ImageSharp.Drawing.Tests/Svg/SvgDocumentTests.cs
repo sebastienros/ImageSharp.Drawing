@@ -26,8 +26,8 @@ public class SvgDocumentTests
     [InlineData(" width=\"100\"", 100, 150)]
     public void Size_FollowsWidthHeightAndViewBox(string attributes, float width, float height)
     {
-        // SVG_IMPLEMENTATION.md 5.2: absolute width and height win, a missing or percentage side follows the view box
-        // aspect ratio, and the browser fallback is 300 x 150.
+        // Absolute width and height win, a missing or percentage side follows the view box aspect ratio, and the browser
+        // fallback is 300 x 150.
         SvgDocument document = SvgDocument.Parse(SvgOpen + attributes + "/>");
 
         Assert.Equal(width, document.Size.Width, 3);
@@ -179,8 +179,8 @@ public class SvgDocumentTests
     [Fact]
     public void Opacity_OnASingleShapeGroupUsesNoLayer()
     {
-        // SVG_IMPLEMENTATION.md 5.7: opacity on a shape with only a fill, or on a group with one such shape, multiplies
-        // the paint alpha instead of opening a layer.
+        // Opacity on a shape with only a fill, or on a group with one such shape, multiplies the paint alpha instead of
+        // opening a layer.
         SvgDocument document = SvgDocument.Parse(
             SvgOpen + "><g opacity=\"0.5\"><rect width=\"5\" height=\"5\" fill=\"#ff0000\" opacity=\"0.5\"/></g></svg>");
 
