@@ -119,6 +119,7 @@ public class SvgCascadeTests
     [InlineData("fill red; fill: blue", 0, 0, 255)]
     [InlineData("fill: /* red */ blue", 0, 0, 255)]
     [InlineData("fill: url(#a) blue", 0, 0, 255)]
+    [InlineData("fill: rgb(0, 0, 255", 0, 0, 255)]
     public void InlineStyle_DeclarationsFollowCssRules(string declarations, byte r, byte g, byte b)
     {
         SvgElementTree tree = Read($"""<rect id="r" style="{declarations}"/>""");

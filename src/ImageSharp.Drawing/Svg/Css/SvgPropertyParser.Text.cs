@@ -539,10 +539,15 @@ internal sealed partial class SvgPropertyParser
         float weight = 400F;
         float stretch = 100F;
         int seen = 0;
+        bool hasStyle = false;
+        bool hasVariant = false;
+        bool hasWeight = false;
+        bool hasStretch = false;
         ReadOnlySpan<char> rest = source;
         SvgLength size;
 
-        // Up to four optional parts before the size, in any order. normal matches any part that is still unset.
+        // Up to four optional parts before the size, in any order and each at most once. normal matches any part that
+        // is still unset.
         while (true)
         {
             ReadOnlySpan<char> word = ReadWord(rest, out int wordLength);
@@ -556,35 +561,56 @@ internal sealed partial class SvgPropertyParser
                 return false;
             }
 
+            // The part that the word sets, when it sets one: a second value for the same part makes the value invalid.
+            bool repeated;
             if (word.Equals("normal", StringComparison.OrdinalIgnoreCase) && seen < 4)
             {
-                seen++;
+                repeated = false;
             }
             else if (TryParseFontStyle(word, out SvgFontStyle parsedStyle))
             {
                 fontStyle = parsedStyle;
-                seen++;
+                repeated = hasStyle;
+                hasStyle = true;
+
+                // oblique takes an optional angle, which is the next word. An angle has a unit here, so that a number,
+                // which is a weight, is not taken for one.
+                if (parsedStyle == SvgFontStyle.Oblique)
+                {
+                    ReadOnlySpan<char> afterStyle = SvgNumberParser.SkipWhitespace(rest[wordLength..]);
+                    ReadOnlySpan<char> angleText = ReadWord(afterStyle, out int angleLength);
+                    if (!SvgNumberParser.TryParseNumber(angleText, out _)
+                        && SvgNumberParser.TryParseAngle(angleText, out float angle)
+                        && angle is >= -90F and <= 90F)
+                    {
+                        wordLength = rest.Length - afterStyle.Length + angleLength;
+                    }
+                }
             }
             else if (word.Equals("small-caps", StringComparison.OrdinalIgnoreCase))
             {
                 variant = SvgFontVariant.SmallCaps;
-                seen++;
+                repeated = hasVariant;
+                hasVariant = true;
             }
             else if (!char.IsAsciiDigit(word[0]) && word[0] != '.' && TryParseFontWeight(word, out float parsedWeight))
             {
                 weight = parsedWeight;
-                seen++;
+                repeated = hasWeight;
+                hasWeight = true;
             }
             else if (TryParseKeyword(word, FontStretchKeywords, out int stretchIndex))
             {
                 stretch = FontStretchPercentages[stretchIndex];
-                seen++;
+                repeated = hasStretch;
+                hasStretch = true;
             }
             else if (SvgNumberParser.TryParseNumber(word, out float number) && number is >= 1F and <= 1000F)
             {
                 // A number without a unit is a weight; a font size always has a unit in CSS.
                 weight = number;
-                seen++;
+                repeated = hasWeight;
+                hasWeight = true;
             }
             else
             {
@@ -621,7 +647,7 @@ internal sealed partial class SvgPropertyParser
                 break;
             }
 
-            if (seen > 4)
+            if (repeated || ++seen > 4)
             {
                 return false;
             }

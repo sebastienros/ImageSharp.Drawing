@@ -143,6 +143,12 @@ public class SvgStyleSheetTests
     [InlineData("screen and (width: 100px) or (width: 1px)", false)]
     [InlineData("(width)", true)]
     [InlineData("(min-width: 10)", false)]
+    [InlineData("(max-width: 100vw)", true)]
+    [InlineData("(min-width: 101vw)", false)]
+    [InlineData("(height: 100vh) and (width: 200vmin)", true)]
+    [InlineData("(orientation)", true)]
+    [InlineData("), screen", true)]
+    [InlineData("(min-width: 1px], screen", false)]
     public void Media_EvaluatesAgainstTheIntrinsicSize(string query, bool applies)
     {
         // The intrinsic size is 100 x 50 CSS pixels.

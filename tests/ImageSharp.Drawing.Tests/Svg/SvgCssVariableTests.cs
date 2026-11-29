@@ -29,6 +29,10 @@ public class SvgCssVariableTests
     [InlineData("<rect id=\"r\" fill=\"red\" style=\"--a: green; --b: var(--a); --c: var(--b); fill: var(--c)\"/>")]
     [InlineData("<g style=\"--c: red\"><rect id=\"r\" fill=\"red\" style=\"--c: initial; fill: var(--c, green)\"/></g>")]
     [InlineData("<rect id=\"r\" fill=\"red\" style=\"--c:; fill: var(--c) green\"/>")]
+    [InlineData("<rect id=\"r\" fill=\"red\" style=\"--c: 0 /* g */ 128 /* b */ 0; fill: rgb(var(--c))\"/>")]
+    [InlineData("<rect id=\"r\" fill=\"red\" style=\"--c: 0 /* var(--nope) */ 128 0; fill: rgb(var(--c))\"/>")]
+    [InlineData("<rect id=\"r\" fill=\"red\" style=\"--c: gr\\65 en; fill: var(--c)\"/>")]
+    [InlineData("<rect id=\"r\" fill=\"red\" style=\"--g: green; fill: var(--missing, var(--g\"/>")]
     public void Var_SubstitutesValuesAndFallbacks(string content)
         => Assert.Equal(Green, Compute(content, "r").Fill.Color.ToPixel<Rgba32>());
 

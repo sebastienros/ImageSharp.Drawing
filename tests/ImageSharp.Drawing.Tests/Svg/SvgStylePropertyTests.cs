@@ -201,6 +201,7 @@ public class SvgStylePropertyTests
     [InlineData("circle()", (int)SvgBasicShapeKind.Circle, (int)SvgGeometryBox.Unspecified)]
     [InlineData("ellipse(closest-side farthest-side at left top)", (int)SvgBasicShapeKind.Ellipse, (int)SvgGeometryBox.Unspecified)]
     [InlineData("polygon(evenodd, 0 0, 10px 0, 10px 10px)", (int)SvgBasicShapeKind.Polygon, (int)SvgGeometryBox.Unspecified)]
+    [InlineData("polygon(min(10px, 20px) 0, 10px 0, 10px 10px)", (int)SvgBasicShapeKind.Polygon, (int)SvgGeometryBox.Unspecified)]
     [InlineData("path(evenodd, 'M0 0 h10 v10 z') fill-box", (int)SvgBasicShapeKind.Path, (int)SvgGeometryBox.FillBox)]
     [InlineData("xywh(1px 2px 30% 40%)", (int)SvgBasicShapeKind.Xywh, (int)SvgGeometryBox.Unspecified)]
     [InlineData("rect(auto 10px 20px auto round 1px / 2px)", (int)SvgBasicShapeKind.Rect, (int)SvgGeometryBox.Unspecified)]

@@ -66,6 +66,27 @@ public class SvgTextTests
         Assert.Equal(SvgFontKerning.Auto, style.Text.FontKerning);
     }
 
+    // Each optional part of the shorthand appears at most once, and oblique takes an angle. A valid value sets the size
+    // of 30; an invalid one is dropped and leaves the attribute value of 20. Each case was checked with the Chromium
+    // oracle.
+    [Theory]
+    [InlineData("oblique 10deg 30px serif", 30F)]
+    [InlineData("oblique 700 30px serif", 30F)]
+    [InlineData("normal italic normal 700 30px serif", 30F)]
+    [InlineData("oblique 100deg 30px serif", 20F)]
+    [InlineData("bold bold 30px serif", 20F)]
+    [InlineData("700 bold 30px serif", 20F)]
+    [InlineData("italic oblique 30px serif", 20F)]
+    [InlineData("small-caps small-caps 30px serif", 20F)]
+    [InlineData("condensed expanded 30px serif", 20F)]
+    public void FontShorthand_TakesEachPartOnceAndAnObliqueAngle(string value, float expectedSize)
+    {
+        SvgElementTree tree = Read($"<text id=\"t\" font-size=\"20\" style=\"font: {value}\">a</text>");
+        SvgResolver resolver = new(tree, new SvgLoadOptions());
+
+        Assert.Equal(expectedSize, resolver.ComputeDocumentStyle(Index(tree, "t")).FontSize);
+    }
+
     [Fact]
     public void TextDecoration_IsAShorthandInAttributesAndStyleSheets()
     {

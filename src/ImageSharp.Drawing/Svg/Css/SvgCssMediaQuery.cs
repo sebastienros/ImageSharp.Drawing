@@ -60,6 +60,7 @@ internal static class SvgCssMediaQuery
     public static bool Evaluate(ReadOnlySpan<char> text, SizeF viewport)
     {
         ValueListBuilder<SvgCssToken> builder = new(stackalloc SvgCssToken[32]);
+        ValueListBuilder<SvgCssTokenKind> open = new(stackalloc SvgCssTokenKind[16]);
         try
         {
             // Whitespace and comments carry no meaning in a media query, so only the other tokens are kept.
@@ -80,23 +81,26 @@ internal static class SvgCssMediaQuery
                 return true;
             }
 
+            // A comma separates two queries only outside every block. A closing token closes only the innermost open
+            // block, as in CSS Syntax: any other closing token is a plain token, so ")" alone opens or closes nothing, and
+            // "]" does not end a block that "(" opened.
             int start = 0;
-            int depth = 0;
             for (int i = 0; i <= tokens.Length; i++)
             {
                 if (i < tokens.Length)
                 {
                     SvgCssTokenKind kind = tokens[i].Kind;
-                    if (kind is SvgCssTokenKind.OpenParenthesis or SvgCssTokenKind.Function or SvgCssTokenKind.OpenSquare or SvgCssTokenKind.OpenCurly)
+                    SvgCssTokenKind closing = SvgCssParser.ClosingKind(kind);
+                    if (closing != SvgCssTokenKind.EndOfFile)
                     {
-                        depth++;
+                        open.Append(closing);
                     }
-                    else if (kind is SvgCssTokenKind.CloseParenthesis or SvgCssTokenKind.CloseSquare or SvgCssTokenKind.CloseCurly)
+                    else if (open.Length > 0 && kind == open[open.Length - 1])
                     {
-                        depth--;
+                        open.Truncate(open.Length - 1);
                     }
 
-                    if (kind != SvgCssTokenKind.Comma || depth != 0)
+                    if (kind != SvgCssTokenKind.Comma || open.Length != 0)
                     {
                         continue;
                     }
@@ -115,6 +119,7 @@ internal static class SvgCssMediaQuery
         finally
         {
             builder.Dispose();
+            open.Dispose();
         }
     }
 
@@ -347,7 +352,13 @@ internal static class SvgCssMediaQuery
             ReadOnlySpan<char> name = Name(text, tokens[0]);
             if (tokens.Length == 1)
             {
-                // Boolean context: true when the feature value is not zero or none.
+                // Boolean context: true when the feature value is not zero or none. The orientation is always portrait
+                // or landscape, so it is true.
+                if (Ascii.EqualsIgnoreCase(name, "orientation"))
+                {
+                    return Result.True;
+                }
+
                 if (!TryGetFeature(name, viewport, out float boolValue, out _))
                 {
                     return Result.Unknown;
@@ -390,7 +401,7 @@ internal static class SvgCssMediaQuery
             }
 
             int index = 2;
-            if (!TryParseValue(text, tokens, ref index, isRatio, out float expected) || index != tokens.Length)
+            if (!TryParseValue(text, tokens, ref index, isRatio, viewport, out float expected) || index != tokens.Length)
             {
                 return Result.Unknown;
             }
@@ -436,7 +447,7 @@ internal static class SvgCssMediaQuery
         int i = 0;
         if (nameIndex > 0)
         {
-            if (!TryParseValue(text, tokens, ref i, isRatio, out float left)
+            if (!TryParseValue(text, tokens, ref i, isRatio, viewport, out float left)
                 || !TryParseComparison(text, tokens, ref i, out int comparison, out bool orEqual)
                 || i != nameIndex)
             {
@@ -453,7 +464,7 @@ internal static class SvgCssMediaQuery
             // Both comparisons of "a < name < b" must point the same way, and neither may be "=".
             if (!TryParseComparison(text, tokens, ref i, out int second, out bool secondOrEqual)
                 || comparison == 0 || second != comparison
-                || !TryParseValue(text, tokens, ref i, isRatio, out float right) || i != tokens.Length)
+                || !TryParseValue(text, tokens, ref i, isRatio, viewport, out float right) || i != tokens.Length)
             {
                 return Result.Unknown;
             }
@@ -463,7 +474,7 @@ internal static class SvgCssMediaQuery
 
         i = 1;
         if (!TryParseComparison(text, tokens, ref i, out int op, out bool opOrEqual)
-            || !TryParseValue(text, tokens, ref i, isRatio, out float value) || i != tokens.Length)
+            || !TryParseValue(text, tokens, ref i, isRatio, viewport, out float value) || i != tokens.Length)
         {
             return Result.Unknown;
         }
@@ -571,9 +582,10 @@ internal static class SvgCssMediaQuery
     /// <param name="tokens">The tokens.</param>
     /// <param name="i">The token index; advanced past the value.</param>
     /// <param name="isRatio">Whether a ratio is expected.</param>
+    /// <param name="viewport">The viewport size, which the viewport units refer to.</param>
     /// <param name="value">The value in pixels, or the ratio.</param>
     /// <returns><see langword="true"/> if a value was read; otherwise, <see langword="false"/>.</returns>
-    private static bool TryParseValue(ReadOnlySpan<char> text, ReadOnlySpan<SvgCssToken> tokens, ref int i, bool isRatio, out float value)
+    private static bool TryParseValue(ReadOnlySpan<char> text, ReadOnlySpan<SvgCssToken> tokens, ref int i, bool isRatio, SizeF viewport, out float value)
     {
         value = 0F;
         if (i >= tokens.Length)
@@ -625,7 +637,7 @@ internal static class SvgCssMediaQuery
         }
 
         // Relative units use the initial font size; viewport units use the viewport itself.
-        value = SvgUnits.ToPixels(length, SvgUnitBasis.InitialFontSize, new SvgUnitBasis(96F, SvgUnitBasis.InitialFontSize, new SizeF(0F, 0F)));
+        value = SvgUnits.ToPixels(length, SvgUnitBasis.InitialFontSize, new SvgUnitBasis(96F, SvgUnitBasis.InitialFontSize, viewport));
         i++;
         return true;
     }

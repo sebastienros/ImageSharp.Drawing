@@ -26,7 +26,9 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// </para>
 /// <para>
 /// Escapes are decoded in property names, selectors, and declaration values. A value with an escape is rebuilt from its
-/// decoded tokens before the value parsers, which do not know CSS escapes, see it.
+/// decoded tokens before the value parsers, which do not know CSS escapes, see it. The rebuild also drops comments and
+/// closes a function or a block that the input leaves open at its end. The values of custom properties are rebuilt the
+/// same way, so the text that a <c>var()</c> reference inserts has neither comments nor escapes.
 /// </para>
 /// </remarks>
 internal static class SvgCssParser
@@ -322,6 +324,10 @@ internal static class SvgCssParser
         bool hasGap = false;
         bool hasEscape = false;
         int previousEnd = token.End;
+
+        // The number of blocks and functions that are still open. It only tells whether the value may end inside one;
+        // the rebuild below pairs the tokens exactly.
+        int depth = 0;
         while (true)
         {
             token = tokenizer.Next();
@@ -343,6 +349,15 @@ internal static class SvgCssParser
                 valueStart = token.Start;
             }
 
+            if (ClosingKind(token.Kind) != SvgCssTokenKind.EndOfFile)
+            {
+                depth++;
+            }
+            else if (depth > 0 && token.Kind is SvgCssTokenKind.CloseParenthesis or SvgCssTokenKind.CloseSquare or SvgCssTokenKind.CloseCurly)
+            {
+                depth--;
+            }
+
             hasEscape |= token.HasEscape;
             beforeLast = last;
             last = token;
@@ -350,7 +365,9 @@ internal static class SvgCssParser
             valueEnd = token.End;
         }
 
-        bool isImportant = lastCount >= 2
+        // "!important" inside a block that the input does not close is part of that block, not the end of the value.
+        bool isImportant = depth == 0
+            && lastCount >= 2
             && last.Kind == SvgCssTokenKind.Ident
             && Ascii.EqualsIgnoreCase(last.HasEscape ? last.GetValue(text) : last.GetRawValue(text), "important")
             && beforeLast.IsDelimiter(text, '!');
@@ -360,30 +377,26 @@ internal static class SvgCssParser
             valueEnd = beforeLast.Start;
         }
 
-        if (isCustom)
-        {
-            // The value keeps its tokens as written, comments and escapes included; the substitution tokenizes it again.
-            ReadOnlySpan<char> customValue = valueStart >= 0 && valueEnd > valueStart ? text[valueStart..valueEnd] : [];
-            SvgPropertyParser.SetCustomProperty(propertyName, customValue, ref isImportant ? ref important : ref normal);
-            return;
-        }
-
-        if (valueStart < 0 || valueEnd <= valueStart)
+        // A custom property takes an empty value; any other declaration needs one.
+        ReadOnlySpan<char> value = valueStart >= 0 && valueEnd > valueStart ? text[valueStart..valueEnd] : [];
+        if (value.IsEmpty && !isCustom)
         {
             return;
         }
 
-        ReadOnlySpan<char> value = text[valueStart..valueEnd];
         ref SvgSpecifiedStyle target = ref isImportant ? ref important : ref normal;
-        if (!hasGap && !hasEscape)
+        if (!hasGap && !hasEscape && depth == 0)
         {
-            _ = isShorthand ? properties.TryParseShorthand(shorthand, value, ref target) : properties.TryParse(property, value, ref target);
+            StoreValue(propertyName, property, shorthand, isCustom, isShorthand, value, properties, ref target);
             return;
         }
 
-        // A comment or an escape inside the value: rebuild the value with each comment replaced by a space and each
-        // escape decoded, so the value parsers, which know neither, see the tokens alone.
+        // A comment or an escape inside the value, or a block that the input does not close: rebuild the value with each
+        // comment replaced by a space, each escape decoded, and each open block closed, as CSS Syntax closes blocks at
+        // the end of the input. The value parsers and the var() substitution, which know none of these, then see the
+        // tokens alone. A custom property is rebuilt too, because its text is what a var() reference inserts.
         ValueStringBuilder builder = new(stackalloc char[128]);
+        ValueListBuilder<SvgCssTokenKind> open = new(stackalloc SvgCssTokenKind[16]);
         try
         {
             SvgCssTokenizer valueTokens = new(value);
@@ -397,15 +410,67 @@ internal static class SvgCssParser
 
                 AppendDecoded(ref builder, value, t);
                 end = t.End;
+
+                // A closing token closes only the innermost open block; any other closing token is a plain token.
+                SvgCssTokenKind closing = ClosingKind(t.Kind);
+                if (closing != SvgCssTokenKind.EndOfFile)
+                {
+                    open.Append(closing);
+                }
+                else if (open.Length > 0 && t.Kind == open[open.Length - 1])
+                {
+                    open.Truncate(open.Length - 1);
+                }
             }
 
-            _ = isShorthand
-                ? properties.TryParseShorthand(shorthand, builder.AsSpan(), ref target)
-                : properties.TryParse(property, builder.AsSpan(), ref target);
+            for (int i = open.Length - 1; i >= 0; i--)
+            {
+                builder.Append(open[i] switch
+                {
+                    SvgCssTokenKind.CloseParenthesis => ')',
+                    SvgCssTokenKind.CloseSquare => ']',
+                    _ => '}'
+                });
+            }
+
+            StoreValue(propertyName, property, shorthand, isCustom, isShorthand, builder.AsSpan(), properties, ref target);
         }
         finally
         {
             builder.Dispose();
+            open.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Stores the value of one declaration in a style: as a custom property, through its shorthand, or as its property.
+    /// An invalid value of a property or a shorthand is dropped.
+    /// </summary>
+    /// <param name="name">The declaration name, with its escapes decoded.</param>
+    /// <param name="property">The property, when the declaration is neither a custom property nor a shorthand.</param>
+    /// <param name="shorthand">The shorthand, when <paramref name="isShorthand"/> is true.</param>
+    /// <param name="isCustom">Whether the declaration is a custom property.</param>
+    /// <param name="isShorthand">Whether the declaration is a shorthand.</param>
+    /// <param name="value">The value, without comments, escapes, and <c>!important</c>.</param>
+    /// <param name="properties">The property parser.</param>
+    /// <param name="target">The style for the importance of the declaration.</param>
+    private static void StoreValue(
+        ReadOnlySpan<char> name,
+        SvgPropertyId property,
+        SvgShorthand shorthand,
+        bool isCustom,
+        bool isShorthand,
+        ReadOnlySpan<char> value,
+        SvgPropertyParser properties,
+        ref SvgSpecifiedStyle target)
+    {
+        if (isCustom)
+        {
+            SvgPropertyParser.SetCustomProperty(name, value, ref target);
+        }
+        else
+        {
+            _ = isShorthand ? properties.TryParseShorthand(shorthand, value, ref target) : properties.TryParse(property, value, ref target);
         }
     }
 
@@ -609,7 +674,7 @@ internal static class SvgCssParser
     /// </summary>
     /// <param name="kind">The token kind.</param>
     /// <returns>The closing kind, or <see cref="SvgCssTokenKind.EndOfFile"/> when the token opens nothing.</returns>
-    private static SvgCssTokenKind ClosingKind(SvgCssTokenKind kind) => kind switch
+    internal static SvgCssTokenKind ClosingKind(SvgCssTokenKind kind) => kind switch
     {
         SvgCssTokenKind.OpenCurly => SvgCssTokenKind.CloseCurly,
         SvgCssTokenKind.OpenSquare => SvgCssTokenKind.CloseSquare,
