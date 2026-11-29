@@ -55,12 +55,14 @@ internal sealed partial class SvgResolver
     /// </summary>
     /// <remarks>
     /// Elements without <c>clip-path</c>, <c>mask</c>, <c>mix-blend-mode</c>, and <c>isolation</c> return at the first
-    /// test. When the element needs a layer, the layer takes the opacity of the element and the opacity of
-    /// <paramref name="context"/> becomes 1, so the content does not apply it again.
+    /// test. When the element needs a layer, the layer takes the opacity of the element and
+    /// <see cref="SvgResolveContext.Opacity"/> of <paramref name="context"/> becomes 1, so the element does not apply it
+    /// again. The style of the context stays the computed style, so a child with <c>opacity: inherit</c> takes the
+    /// computed opacity of the element, as without the layer.
     /// </remarks>
     /// <param name="element">The element index.</param>
     /// <param name="style">The computed style of the element.</param>
-    /// <param name="context">The context of the element. Its style can change; see the remarks.</param>
+    /// <param name="context">The context of the element. Its opacity can change; see the remarks.</param>
     /// <param name="scope">When this method returns, contains what to close in <see cref="EndComposite(in SvgCompositeScope)"/>.</param>
     /// <returns><see langword="true"/> if the element renders; <see langword="false"/> if its clip or mask leaves nothing.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -158,9 +160,9 @@ internal sealed partial class SvgResolver
             this.nodes.Add(new SvgRenderNode { Kind = SvgRenderNodeKind.None });
             if (opacity < 1F)
             {
-                SvgComputedStyle opaque = style;
-                opaque.Opacity = 1F;
-                context = new SvgResolveContext(in opaque, context.Transform, context.Viewport, context.Depth);
+                // The layer applies the opacity, so the element does not apply it again. The style stays the computed
+                // style, which the children inherit from, and so does its key in the style cache.
+                context = context with { Opacity = 1F };
             }
         }
 

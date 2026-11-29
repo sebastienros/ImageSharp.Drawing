@@ -46,7 +46,7 @@ internal sealed partial class SvgResolver
             return;
         }
 
-        float opacity = context.Style.Opacity;
+        float opacity = context.Opacity;
         int group = this.BeginGroup(opacity);
         this.ResolveElement(child, in context, default, default, false);
         this.EndGroup(group, opacity);

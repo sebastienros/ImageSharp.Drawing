@@ -116,7 +116,7 @@ internal sealed partial class SvgResolver
             return;
         }
 
-        float opacity = context.Style.Opacity;
+        float opacity = context.Opacity;
         int group = this.BeginGroup(opacity);
         SvgTextResolveState state = this.TextState;
         SvgTextLayout? outer = state.ActiveLayout;
@@ -185,7 +185,7 @@ internal sealed partial class SvgResolver
             return;
         }
 
-        float opacity = context.Style.Opacity;
+        float opacity = context.Opacity;
         int group = this.BeginGroup(opacity);
         this.EmitTextSpan(layout, spanIndex, ref cluster, in context);
         this.EndGroup(group, opacity);

@@ -200,7 +200,7 @@ internal sealed partial class SvgResolver : IDisposable
                 SvgFilterScope filter = default;
                 if (style.Filter is null || this.TryBeginFilter(0, ref context, out filter))
                 {
-                    float opacity = context.Style.Opacity;
+                    float opacity = context.Opacity;
                     int group = this.BeginGroup(opacity);
                     this.ResolveChildren(0, in context);
                     this.EndGroup(group, opacity);
@@ -376,7 +376,8 @@ internal sealed partial class SvgResolver : IDisposable
         SvgResolveContext context = new(in style, transform, parent.Viewport, depth, styleKey);
 
         // Clipping, masking, blending, and isolation wrap the content of the element. A composite that takes over the
-        // opacity of the element sets the opacity of the context to 1.
+        // opacity of the element sets the opacity of the context to 1; the style of the context, which the children
+        // inherit from, keeps the computed opacity.
         if (!this.TryBeginComposite(index, in style, ref context, out SvgCompositeScope composite))
         {
             return;
@@ -397,7 +398,7 @@ internal sealed partial class SvgResolver : IDisposable
             case SvgElementKind.A:
             {
                 // The a element renders as a group.
-                float opacity = context.Style.Opacity;
+                float opacity = context.Opacity;
                 int group = this.BeginGroup(opacity);
                 this.ResolveChildren(index, in context);
                 this.EndGroup(group, opacity);
@@ -457,7 +458,7 @@ internal sealed partial class SvgResolver : IDisposable
         }
 
         Matrix3x2 content = viewportTransform * context.Transform;
-        float opacity = context.Style.Opacity;
+        float opacity = context.Opacity;
         int group = this.BeginGroup(opacity);
 
         // The viewport clips its content unless overflow is visible. The clip rectangle is in the user space of the
@@ -586,7 +587,7 @@ internal sealed partial class SvgResolver : IDisposable
         Matrix3x2 transform = Matrix3x2.CreateTranslation(x, y) * context.Transform;
         SvgResolveContext instance = new(context.Style, transform, viewport, context.Depth);
 
-        float opacity = context.Style.Opacity;
+        float opacity = context.Opacity;
         int group = this.BeginGroup(opacity);
         this.EnterUseContext(index, in context);
         this.ResolveElement(target, in instance, use.Width, use.Height, true);
@@ -930,7 +931,7 @@ internal sealed partial class SvgResolver : IDisposable
 
         RectangleF bounds = path.Bounds;
         SizeF viewport = context.Viewport;
-        float opacity = style.Opacity;
+        float opacity = context.Opacity;
 
         // A line has no interior, so it is never filled.
         Brush? fill = kind == SvgElementKind.Line

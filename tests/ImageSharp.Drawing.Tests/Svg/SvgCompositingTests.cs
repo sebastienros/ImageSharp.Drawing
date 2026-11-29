@@ -18,6 +18,11 @@ public class SvgCompositingTests
 {
     private const string SvgOpen = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"";
 
+    /// <summary>
+    /// The opaque green square of the <c>opacity: inherit</c> documents, without the end of its tag.
+    /// </summary>
+    private const string GreenSquare = "<rect width=\"40\" height=\"40\" fill=\"green\"";
+
     // SVG 1.1 conditional processing: a listed tag matches the language of the user when one is a prefix of the other at
     // a subtag boundary, ignoring case. An empty list fails.
     [Theory]
@@ -288,5 +293,60 @@ public class SvgCompositingTests
 
         Assert.Equal(new Rgba32(0, 0, 255, 255), image[6, 10]);
         Assert.Equal(new Rgba32(255, 0, 0, 255), image[4, 10]);
+    }
+
+    // CSS Cascading 4: opacity does not inherit, and the keyword inherit takes the computed value of the parent. So a child
+    // with opacity: inherit in a group with opacity 0.5 has the opacity 0.5, whatever applies the opacity of the group: a
+    // layer for isolation, a mask, a blend mode, or a clip that needs coverage, a filter, or no layer. The opacity of the
+    // group then applies once to the group, so the square draws at 0.5 x 0.5 = 25% (alpha 64), and with two levels of
+    // inherit at 12.5% (alpha 32). Each document draws the same pixels as the same document with the literal value 0.5 in
+    // place of {v}. Chromium (tests/SvgTools/render-svg.js) draws the same largest alpha for every document.
+    [Theory]
+    [InlineData("><g opacity=\"0.5\" style=\"isolation: isolate\">" + GreenSquare + " opacity=\"{v}\"/></g>", 64)]
+    [InlineData("><mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask><g opacity=\"0.5\" mask=\"url(#m)\">" + GreenSquare + " opacity=\"{v}\"/></g>", 64)]
+    [InlineData("><g opacity=\"0.5\" style=\"mix-blend-mode: multiply\">" + GreenSquare + " opacity=\"{v}\"/></g>", 64)]
+    [InlineData("><clipPath id=\"c\"><rect width=\"20\" height=\"40\"/><rect x=\"20\" width=\"20\" height=\"40\"/></clipPath><g opacity=\"0.5\" clip-path=\"url(#c)\">" + GreenSquare + " opacity=\"{v}\"/></g>", 64)]
+    [InlineData("><filter id=\"f\"><feOffset/></filter><g opacity=\"0.5\" filter=\"url(#f)\">" + GreenSquare + " opacity=\"{v}\"/></g>", 64)]
+    [InlineData("><g opacity=\"0.5\">" + GreenSquare + " opacity=\"{v}\"/></g>", 64)]
+    [InlineData("><g opacity=\"0.5\" style=\"isolation: isolate\"><g opacity=\"{v}\">" + GreenSquare + "/></g></g>", 64)]
+    [InlineData("><g opacity=\"0.5\" style=\"isolation: isolate\"><g opacity=\"{v}\">" + GreenSquare + " opacity=\"{v}\"/></g></g>", 32)]
+    [InlineData("><g opacity=\"0.5\" style=\"isolation: isolate\"><text y=\"80\" font-size=\"100\" fill=\"green\" opacity=\"{v}\">H</text></g>", 64)]
+    [InlineData("><text y=\"80\" font-size=\"100\" fill=\"green\" opacity=\"0.5\" style=\"isolation: isolate\"><tspan opacity=\"{v}\">H</tspan></text>", 64)]
+    [InlineData("><g opacity=\"0.5\" style=\"isolation: isolate\"><image href=\"" + SvgIntegrationTests.PngDataUri + "\" width=\"40\" height=\"40\" preserveAspectRatio=\"none\" opacity=\"{v}\"/></g>", 64)]
+    [InlineData("><defs>" + GreenSquare + " id=\"r\" opacity=\"{v}\"/></defs><g opacity=\"0.5\" style=\"isolation: isolate\"><use href=\"#r\" opacity=\"{v}\"/></g>", 32)]
+    [InlineData("><g opacity=\"0.5\" style=\"isolation: isolate\"><svg opacity=\"{v}\">" + GreenSquare + "/></svg></g>", 64)]
+    [InlineData(" opacity=\"0.5\" style=\"isolation: isolate\">" + GreenSquare + " opacity=\"{v}\"/>", 64)]
+    public void OpacityInherit_TakesTheComputedOpacityOfTheParent(string content, int alpha)
+    {
+        using Image<Rgba32> inherited = RenderOpacityDocument(content.Replace("{v}", "inherit", StringComparison.Ordinal));
+        using Image<Rgba32> literal = RenderOpacityDocument(content.Replace("{v}", "0.5", StringComparison.Ordinal));
+
+        int largest = 0;
+        for (int y = 0; y < inherited.Height; y++)
+        {
+            for (int x = 0; x < inherited.Width; x++)
+            {
+                largest = Math.Max(largest, inherited[x, y].A);
+            }
+        }
+
+        Assert.InRange(largest, alpha - 1, alpha + 1);
+        ImageComparer.Exact.VerifySimilarity(literal, inherited);
+    }
+
+    /// <summary>
+    /// Draws a document of <see cref="OpacityInherit_TakesTheComputedOpacityOfTheParent(string, int)"/> on a transparent
+    /// image of 100 x 100 pixels, with the fonts of the text tests.
+    /// </summary>
+    /// <param name="content">The document after the name of the root element.</param>
+    /// <returns>The image.</returns>
+    private static Image<Rgba32> RenderOpacityDocument(string content)
+    {
+        SvgDocument document = SvgDocument.Parse(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" font-family=\"Open Sans\"" + content + "</svg>",
+            SvgTextRenderTests.Options);
+        Image<Rgba32> image = new(100, 100);
+        image.Mutate(x => x.Paint(canvas => canvas.DrawSvg(document, PointF.Empty)));
+        return image;
     }
 }
