@@ -142,6 +142,32 @@ public class SvgDocumentRenderTests
         }
     }
 
+    [Theory]
+    [InlineData("<rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"#08f\"/>")]
+    [InlineData("<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#08f\"/><stop offset=\"1\" stop-color=\"#f80\"/></linearGradient>"
+        + "<rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#g)\"/>")]
+    [InlineData("<pattern id=\"p\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\"><rect width=\"5\" height=\"5\" fill=\"#c00\"/></pattern>"
+        + "<rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#p)\"/>")]
+    [InlineData("<filter id=\"f\"><feGaussianBlur stdDeviation=\"3\"/></filter>"
+        + "<rect x=\"20\" y=\"20\" width=\"60\" height=\"60\" fill=\"#0a0\" filter=\"url(#f)\"/>")]
+    [InlineData("<mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"#fff\"/><circle cx=\"50\" cy=\"50\" r=\"20\" fill=\"#000\"/></mask>"
+        + "<rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"#00a\" mask=\"url(#m)\"/>")]
+    public void DrawSvg_OnRegion_EqualsDrawAtRegionOffset(string content)
+    {
+        SvgDocument document = SvgDocument.Parse("<svg " + SvgNamespace + " width=\"100\" height=\"100\">" + content + "</svg>");
+        using Image<Rgba32> onRegion = new(300, 300, new Rgba32(255, 255, 255, 255));
+        using Image<Rgba32> atOffset = new(300, 300, new Rgba32(255, 255, 255, 255));
+        onRegion.Mutate(x => x.Paint(canvas =>
+        {
+            using DrawingCanvas region = canvas.CreateRegion(new Rectangle(40, 30, 220, 240));
+            region.DrawSvg(document, new RectangleF(0, 0, 200, 200));
+        }));
+
+        atOffset.Mutate(x => x.Paint(canvas => canvas.DrawSvg(document, new RectangleF(40, 30, 200, 200))));
+
+        ImageComparer.Exact.VerifySimilarity(atOffset, onRegion);
+    }
+
     private static Image<TPixel> Draw<TPixel>(SvgDocument document, int width, int height, RectangleF? destination, TPixel background)
         where TPixel : unmanaged, IPixel<TPixel>
     {

@@ -704,6 +704,106 @@ Internal limits that are not options (constants in the code; `SVG_DESIGN.md` 10,
 - **To revisit**: the `style` attribute rule against D1; a number that `var()` substitutes in a `style` attribute (not probed in Chromium); the `font` shorthand, which this change does not touch; the SVG 1.1 sentence, which was quoted from memory.
 - **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
 
+#### D65. A dash pattern that the walker cannot advance along leaves the path unsplit, and a cubic with a control point that is not finite keeps its end points
+
+- **Question**: what does the core draw for a dashed stroke whose dash walk cannot advance (a split that rounds back to the current point because the coordinates are far from the origin, a contour with a point that is not finite, a pattern whose lengths overflow), and for a cubic curve with a control point that is not finite?
+- **Choice**: the path stays unsplit, so the stroke is solid, which is what `SplitPathExtensions.GenerateDashes` already did for a pattern with too many dashes (fork issue 5). The cubic adds only its end points.
+- **Reason**: before, the walk did not end, and the subdivision of the cubic ran to its depth limit (millions of points). Both are core code that the SVG renderer reaches with values from a document, so the cases need an end; a solid stroke is the fallback that the method already had.
+- **Alternative**: throw for geometry that cannot be dashed or flattened; draw nothing for it. Neither was tried.
+- **Where**: `src/ImageSharp.Drawing/SplitPathExtensions.cs` (`GenerateDashes`), `src/ImageSharp.Drawing/CubicBezierLineSegment.cs` (`Flatten`); tests `PathTests.GenerateDashes_ReturnsForAPatternItCannotWalk`, `BezierLineSegmentTests.NonFiniteControlPoint_KeepsOnlyTheEndPoints`, `SvgDocumentHostileInputTests.ExtremePathAndDashValues_RenderInBoundedTime`.
+- **To revisit**: this is upstream code changed on the SVG branch; upstream may choose another fallback.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D66. The anchor of a text chunk with mixed directions: the place follows the text element, start and end follow the element of the first character
+
+- **Question**: where does `text-anchor` place a chunk whose first character belongs to an element with another `direction` than the `text` element?
+- **Choice**: the chunk is placed along the inline direction of the `text` element, and `start` and `end` name the sides by the direction of the element of the first character of the chunk (SVG 2, 11.5.1).
+- **Reason**: before, such a chunk was a full or half extent away from its anchor. The Chromium oracle draws the five cases of the test with the same ink columns, within one pixel.
+- **Alternative**: take both from the `text` element (simpler; differs from the specification and from Chromium when a `tspan` changes the direction).
+- **Where**: `src/ImageSharp.Drawing/Svg/Text/SvgTextAnchoring.cs`, `SvgTextAnchoring.Direction.cs`; test `SvgTextDirectionTests.TextAnchor_FollowsTheDirectionOfTheElementOfTheFirstCharacter`.
+- **To revisit**: nothing known.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D67. Blur and morphology process their output in chunks of columns; morphology no longer renders in bands of the engine
+
+- **Question**: how are the working images of `feGaussianBlur` and `feMorphology` bounded, which have the width of the output and the rows of the input in reach?
+- **Choice**: the output is processed in chunks of columns, so a working image has at most as many pixels as the larger of the input and the output. `feMorphology` splits its two passes itself and is not a banded primitive of the engine any more, because every band repeated the horizontal pass.
+- **Reason**: the working images were outside `SvgLimits.MaxFilterPixels` (a wide output of a tall input allocated far above the limit). The stage profile of FilterBlur, FilterChain, and FilterShadows at 1000 pixels showed no change (3 alternating rounds).
+- **Alternative**: count the working images against the pixel limit and lower the resolution of the filter (changes output for filters that run at full resolution today).
+- **Where**: `src/ImageSharp.Drawing/Svg/Filters/SvgFeGaussianBlur.cs`, `SvgFeMorphology.cs`; tests `SvgFilterHostileDocumentTests.WideOutputOfATallInput_AllocatesNoBufferFarAboveThePixelLimit`, `MorphologyRadiusAboveTheImage_AllocatesNoMoreOnFourThreads`.
+- **To revisit**: the working images are not counted by `MaxFilterTotalPixels` (D69); each is bounded by `MaxFilterPixels`.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D68. A canvas of a region translates brushes and apply rectangles by its destination offset
+
+- **Question**: should a draw on a canvas from `DrawingCanvas.CreateRegion` place brushes, layer effects, and `Apply` at the offset of the region, as it places geometry and clips, and what about a canvas created over a part of a buffer?
+- **Choice**: yes, on the CPU backend, for every canvas whose destination offset is not zero. `DrawingCanvasBatcher<TPixel>.PrepareCommand` bakes the offset into the brush transform (a translation after the command transform) for fill, stroke, line, and polyline commands; the offset is a new `init` property `BrushOffset` of `CompositionCommand` and `StrokePathCommand`, which defaults to the destination offset and which a glyph sets to the offset of the state (the destination offset of a glyph also carries the whole-pixel glyph position); `FlushScene` moves the rectangle of an apply item by the offset, and `DefaultDrawingBackend.ExecuteApplyItem` subtracts the absolute origin of every target, the root target included. A draw on a region canvas now gives the pixels of the same draw on the root canvas at the offset of the region. A canvas over a whole image has a zero offset and draws as before; a root canvas over a part of a buffer (`Buffer2DRegion` with a non-zero origin) has a non-zero offset, so its gradients now follow its local coordinates too.
+- **Reason**: the canvas documents its coordinates as local to the frame (`DrawingCanvas{TPixel}` constructor, `DRAWING_CANVAS.md`); the geometry already followed them, so the brushes and effects drew at the wrong place (25,600 of 40,000 pixels of a gradient, 19,192 of a blur layer, `issue-region-canvas-brushes-and-effects.md`).
+- **Alternative**: translate by the offset relative to the root canvas only (keeps the old output of a root canvas over a part of a buffer, which places gradients in the coordinates of the buffer); fix `ExecuteApplyItem` only for layer targets (the root target keeps its local read, which is right only for a zero offset); leave the WebGPU apply encoding as it is (it computes the rectangle the same way; not changed in this package, because it cannot run here).
+- **Where**: `src/ImageSharp.Drawing/Processing/DrawingCanvasBatcher{TPixel}.cs` (`GetBrushTransform`, `PrepareCommand`, the brush-transform flags of the `Add*` methods), `Processing/Backends/CompositionCommand.cs` and `StrokePathCommand.cs` (`BrushOffset`), `Processing/DrawingCanvas{TPixel}.cs` (`CreateTextCompositionCommand`), `Processing/Backends/FlushScene.cs` (apply item), `Processing/Backends/DefaultDrawingBackend.cs` (`ExecuteApplyItem`); tests `DrawingCanvasTests.CreateRegion_DrawEqualsDrawAtRegionOffset`, `SvgDocumentRenderTests.DrawSvg_OnRegion_EqualsDrawAtRegionOffset`; `DRAWING_CANVAS.md` ("What CreateRegion Really Means"), `DEFAULT_DRAWING_BACKEND.md` ("Apply Barriers").
+- **To revisit**: `WebGPUSceneEncoder.TryAppendApplyCommand` needs the same change as `FlushScene` (read from the code, not run). A `PatternBrush` (hatch) tiles from the origin of the target, not of the region; it equals the draw at the offset before and after, which is the rule of this entry, but a hatch on a region canvas does not start at the corner of the region.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D69. The images of one filter run have a total pixel limit, which lowers the resolution like the limit of one image
+
+- **Question**: how is the memory of one filter run bounded when a primitive reads many named results that are all alive at once, and what happens at the bound?
+- **Choice**: a new public limit `SvgLimits.MaxFilterTotalPixels` (default 268,435,456 = 16 × 4096², the default of `MaxLayerPixels`), halved like `MaxFilterPixels` for deeply nested filters. The plan of a run sums, along the order of `Execute`, the pixels of `SourceGraphic`, `SourceAlpha`, the results that later primitives still read, the output being computed, and a copy of each distinct input of a primitive that does not handle color spaces (counted even when no conversion is needed), plus the result of the previous filter of a chain. When the largest sum exceeds the limit, the plan lowers the scale of filter space, as it does for one image above `MaxFilterPixels`, and the result is drawn scaled up.
+- **Reason**: the existing limit of one image degrades instead of failing, so a document with a filter at the limit still draws; the total does the same. 200 `feFlood` results read by one `feMerge` held (n + 2) × the area alive (202 MB at 512 × 512, about 12.8 GB at 4096 × 4096). The default follows the total layer limit of one draw; the largest sum over the SVG files of the input directories is 36,390,000 pixels (`tests/Images/Input/Svg` drawn at a long edge of 4000, the benchmark corpus at its largest size; the resvg suite at 500: 1,387,200), 7.4 times below the default, and no image of the suite changed.
+- **Alternative**: throw `InvalidImageContentException` at the total, as `MaxLayerPixels` does (a document would stop rendering where the single-image limit lets it render); count the copies only for inputs in another color space (exact, but needs the color space of every result at plan time, which `feImage` and primitives that handle color spaces set themselves); a default of 4 × `MaxFilterPixels` (an ordinary filter at 4096 × 4096 with five results alive would already lower its resolution).
+- **Where**: `src/ImageSharp.Drawing/Svg/SvgLimits.cs` (`MaxFilterTotalPixels`), `Svg/Filters/SvgFilterEngine.cs` (`CreatePlan`, `ComputeLivePixels`), `SvgFilterNode.cs` (`MaxTotalPixels`), `SvgResolver.Filter.cs`; test `SvgFilterHostileDocumentTests.ManyNamedResults_StayWithinTheTotalPixelLimit`, `SvgDocumentTests.Options_Phase2Defaults`, `Options_RejectInvalidPhase2Values`.
+- **To revisit**: the name and the default of the public limit; the working buffers inside a primitive (the blur passes, the drop shadow images) are not counted; they are bounded by `MaxFilterPixels` each.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D70. The kept renders of the pattern tiles of a document have a bound of 4096 × 4096 pixels in total, with least recently used eviction
+
+- **Question**: how many pixels of pattern tile renders may a document keep for later draws, and does the bound belong to the scene cache?
+- **Choice**: a bound of its own: an internal constant `SvgPatternTileStore.MaxPixels` = 16,777,216 pixels (64 MB) for all tiles of one document together, nested patterns included, with the least recently used render dropped first, of any tile. A tile still keeps at most 4 renders (now the least recently used of its own goes first; it was the oldest). A render larger than the bound (possible only when `MaxPatternTilePixels` is raised above it) is not kept and renders at each draw. Dropped renders are managed arrays, so commands that still sample them stay valid.
+- **Reason**: the per-pattern cache bounded each pattern to 4 renders but not the number of patterns: 48 patterns with a 1024 × 1024 tile kept about 100 to 200 MB (measured with the garbage collector, noisy). The scene cache (D43) is off when `CacheScenes` is false and counts its bytes from the allocations of the whole process, so tiles counted there would be bounded only when the cache is on and would compete with scenes. 64 MB matches the bytes that the scene cache keeps at most and one tile at the default `MaxPatternTilePixels`.
+- **Alternative**: count tile pixels against the scene cache bound; a bound proportional to `MaxPatternTilePixels`; render a tile again at each draw when the total is reached (instead of dropping the least recently used one); a public option.
+- **Where**: `src/ImageSharp.Drawing/Svg/Rendering/SvgPatternTileStore.cs`, `SvgPatternTile.cs`, `Svg/Resolve/SvgResolver.Pattern.cs` (one store per resolve), `SvgDocument.Render.cs` (`PatternTiles`, read by the tests); test `SvgPaintContentTests.DrawSvg_KeptPatternTilesStayWithinTheBoundOfTheDocument`.
+- **To revisit**: the bound is per document; many documents each keep up to 64 MB, as for the scene cache.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D71. A pattern tile renders with the configuration of the draw that asks for it, into a managed array
+
+- **Question**: with which configuration does a pattern tile render, and what does a kept tile hold when the next draw uses another configuration?
+- **Choice**: the configuration of the draw that asks for the tile (its memory allocator and degree of parallelism; `SvgDeferredPaint.Resolve` takes it from the canvas). The pixels go into a managed array that belongs to no allocator, as before, so a kept render holds no memory of any allocator; a later draw with another configuration uses the kept render as it is, because the pixels do not depend on the configuration.
+- **Reason**: `Configuration.Default` ignored the caller's allocator (an allocator with a limit, or a pooled allocator of another library) and degree of parallelism for the working buffers of the tile render. Rendering with the caller's configuration and keeping only the managed result is the "copy" option without a copy.
+- **Alternative**: keep tiles per configuration (more renders kept, a reference to each configuration); render into a buffer of the allocator of the first draw (a kept tile would hold memory of that allocator across later draws with another one).
+- **Where**: `src/ImageSharp.Drawing/Svg/Rendering/SvgPatternTile.cs` (`GetTexture`, `Render`), `SvgPatternPaint.cs`, `SvgDeferredPaint.cs`, `SvgImagePaint.cs`, `SvgEmitter.cs`; test `SvgPaintContentTests.DrawSvg_PatternTileRendersWithTheConfigurationOfTheDraw`.
+- **To revisit**: the managed tile array is not counted by an allocator with an accumulative limit; it is bounded by `MaxPatternTilePixels` and the store bound.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D72. The flatness tolerance of a cubic never goes below the rounding error of its test; no limit on the radii of arcs and no load limit on points
+
+- **Question**: where is the number of points of flattened curves bounded: in the arc conversion (an arc with radii that single precision cannot place within the tolerance becomes a line), in a limit on the flattened points of a load, or in the flattening of a cubic?
+- **Choice**: in `CubicBezierLineSegment`: the squared tolerance of a cubic is `max((1/64)², (m × 2^-21)²)` with `m` the largest absolute coordinate of its control points at the flattening scale, the rounding error of the flatness test in single precision. Nothing changes while `m` ≤ 32768; above that a cubic gives at most about 2^11 points. No change in `ArcLineSegment`, no new limit.
+- **Reason**: the cost came from the flatness test failing on rounding noise at every depth for any cubic with large coordinates (an arc of radius 10^7 gave 547,143 points; a path of 1000 such arcs took 22 s to load and 22 GB of allocations in the SVG reader). With the bound: about 1,900 points per such arc and 115 ms for the 1000 arcs. A line for an arc with large radii would lose the long sides of the half ellipse that cross the image, which Chromium draws for radii from 10^3 to 10^10 and the renderer draws the same way up to 10^7 (`pkgF1/arc`); the arc renders of radii 20 to 3.4 × 10^37 are byte for byte the same before and after. A load limit on points would fail documents whose cost is now bounded per curve.
+- **Alternative**: the line substitution of the brief, derived from `r × 2^-24 > 1/64` (r > 2^18 = 262,144); a limit `SvgLimits.MaxPathPoints` on the points of a load; both.
+- **Where**: `src/ImageSharp.Drawing/CubicBezierLineSegment.cs` (`GetFlatnessSqrTolerance`, `SubdivideAndAppend`); tests `BezierLineSegmentTests.FarFromTheOrigin_FlattensToABoundedNumberOfPoints`, `ArcLineSegmentTest.ExtremeRadius_FlattensToABoundedNumberOfPoints`; private report `private-arc-flattening.md`.
+- **To revisit**: a document still pays up to about 63 points per character of path data (an ordinary arc about 5); no limit bounds the points of a document. The renderer draws nothing for arcs of radius 10^10 and above, where Chromium draws the long sides (unchanged by this package).
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D73. Equal selector parts share one matcher table, and the tables of a load have a byte limit that fails the load
+
+- **Question**: how is the memory of the memo and position tables of the selector matcher bounded without a quadratic match?
+- **Choice**: tables are keyed by the structure of the part of the selector that they depend on (`SvgCssSelectorEquality`): the `of S` positions and the memo of a functional pseudo-class by the argument list, the memo of a subsequent-sibling scan by the compounds from the leftmost one to the scanned one. Parts written the same way share one table. The total bytes of all tables (2 bits per element per memo, 8 bytes per element per `of S` list, 20 bytes per element for the sibling positions) are charged against a new public limit `SvgLimits.MaxSelectorTableBytes` (default 64 MB); a load that exceeds it throws `InvalidImageContentException`.
+- **Reason**: 500 rules `:nth-child(1 of rect){}` over 20,000 rectangles allocated 84 MB (one table per rule); with shared tables the load allocates 7 MB, and the result of every match is unchanged (the cascaded styles of all 1,848 SVG files of the test input directories are equal before and after). Different parts over many elements (500 different `of S` lists over 20,000 rectangles, 80 MB of tables) cannot be shared; the limit bounds them as the brief's fallback. 64 MB matches the scene cache bound; the largest total over the SVG files of the input directories is 1,356 bytes.
+- **Alternative**: tables only for the parents that are asked (does not help when one parent holds all elements); a running position per selector for queries in document order (memory per selector constant, but out-of-order queries would rescan siblings, which can be quadratic); release tables after a rule set (all rules are in one sheet in the measured case); degrade to a scan without tables at the limit (quadratic).
+- **Where**: `src/ImageSharp.Drawing/Svg/Css/SvgCssSelectorEquality.cs`, `SvgCssMatcher.cs` (`GetPrefixMemo`, `GetArgumentMemo`, `TryGetFilteredPosition`, `Charge`, `MaxTableBytes`), `Svg/SvgLimits.cs` (`MaxSelectorTableBytes`), `Svg/Parsing/SvgReaderOptions.cs`, `SvgReader.cs`, `SvgDocument.cs`; tests `SvgSelectorTests.Matching_ManyRulesWithTheSameOfList_AllocateOneTable`, `Matching_ManyRulesWithTheSamePart_ShareOneTable`, `Matching_TablesStayWithinTheSelectorTableLimit`.
+- **To revisit**: the name and default of the public limit; equal parts written in another order (`.a.b` and `.b.a`) do not share.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
+#### D74. A discrete transfer function is evaluated exactly on the input value, where Chromium rounds the input to an 8-bit level
+
+- **Question**: on which value does `feFuncX type="discrete"` take its step: the exact input in the color space of the primitive, or the input rounded to an 8-bit level?
+- **Choice**: the exact input (Filter Effects 1: "For a value C < 1 find k such that k/n ≤ C < (k + 1)/n; the result C' is vk; if C = 1 then C' = vn-1"), computed in single precision from the unpremultiplied 8-bit pixel and converted to the color space of the primitive. The function is evaluated per pixel; the other functions keep their 256-entry table.
+- **Reason**: D1 puts the specification first. The table lookup with interpolation blended two steps for every input between two levels (fill rgb(156) in linearRGB with "0 0.5 1": 167, where the function gives 0). Chromium draws 187 there (it rounds the linear value 0.3324 to level 85, which is exactly 1/3); for translucent pixels and for sRGB inputs Chromium and the exact function agree up to the rounding of a premultiplied value (rgb(170) at opacity 0.5: both 128).
+- **Alternative**: look the input up at the nearest 8-bit level (Chromium's output in linearRGB; steps move by up to half a level); keep the interpolation (matches neither).
+- **Where**: `src/ImageSharp.Drawing/Svg/Filters/SvgFeComponentTransfer.cs` (`CreateDiscrete`, `Step`, `Apply`); test `SvgFilterTests.ComponentTransfer_DiscreteIsAStepFunctionOfTheExactInput`.
+- **To revisit**: `table` and `gamma` also deviate from the exact function for inputs between levels (up to 3.4 levels for a table near a breakpoint that is not on a level, up to 102 levels for gamma with exponent 0.1 near 0, 4 levels at exponent 0.5; under 0.003 levels for exponents of 1 and above). Not changed: an exact gamma needs a power per channel per pixel.
+- **Status**: chosen by the assistant, not confirmed by the user; 29 November 2026.
+
 ## Part B: Decisions the User Made
 
 Only text that the user typed counts. The words are quoted where they are recorded.
@@ -763,6 +863,11 @@ Phase 7 (`SVG_IMPLEMENTATION_PHASE7.md`) is investigating most of these now; thi
 | Pooling only the arrays without references in the load tables | 19.5 | Not in phase 7; the user decided to keep the pooled arrays (Part B) |
 | `currentColor` inside `color-mix()`, relative colors, and `light-dark()` | 17.7 | Not in phase 7 (a feature, not performance) |
 | A fuzz target for `SvgDocument.Load` | 10 | Not in phase 7 |
+| `@supports`, `@namespace` prefixes in selectors, CSS nesting, and the `all` property | 22.8 ("Open after the review") | Found by the code review, not built (features) |
+| Exact `table` and `gamma` transfer functions for values between two 8-bit levels | 22.8, D74 | Found by the code review, not built; an exact `gamma` needs a power per channel and pixel |
+| A limit on the flattened points of a document | 22.8, D72 | Found by the code review, not built |
+| A math function that mixes a percentage with a font-relative length, computed at the declaring element (`stroke-dasharray`, `stroke-width`, `stroke-dashoffset`) | 22.8, D56 | Found by the code review, not built |
+| The apply rectangle of the WebGPU backend on a region canvas | 22.8, D68 | Found by the code review, not changed: the backend cannot run on the machine of the review |
 
 ## Part D: Defects of Upstream Code Tracked as Issues in the Fork
 
@@ -787,3 +892,4 @@ Each issue has a reproduction against upstream `main` and a suggested fix. Every
 | 16 | A retained scene follows later changes to the caller's `GraphicsOptions` object | Nothing. Found by package R2 (22.2). |
 | 17 | Kerning in a right-to-left run changes the wrong gap (Fonts) | Nothing. `text/unicode-bidi/bidi-override` of the resvg suite fails for this reason. |
 | 18 | A font with only colour bitmap glyphs (`CBDT`/`CBLC`) throws at its first use (Fonts) | Nothing. The emoji of the three emoji tests of the resvg suite draw monochrome from Noto Emoji or not at all; the SVG text code draws colour glyphs as monochrome outlines in any case. |
+| 19 | A canvas from `CreateRegion` draws gradients, layer effects, and `Apply` at the wrong place | Fixed on the branch for the CPU backend (D68): the batcher bakes the offset of the canvas into the brush transform, and an apply item holds an absolute rectangle. `DrawSvg` on a region canvas placed gradients, patterns, filters, and masks wrongly before. The apply rectangle of the WebGPU backend is not changed. |

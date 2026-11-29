@@ -227,7 +227,10 @@ internal sealed partial class SvgResolver : IDisposable
             root.PreserveAspectRatio,
             maxScopeDepth,
             this.loadOptions.Limits.MaxLayerPixels,
-            this.TakeFilters(nodes));
+            this.TakeFilters(nodes))
+        {
+            PatternTiles = this.patternTileStore,
+        };
     }
 
     /// <summary>

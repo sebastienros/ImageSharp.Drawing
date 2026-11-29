@@ -36,9 +36,16 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// </list>
 /// <para>
 /// Together: matching a document costs O(Σ candidate rules x compounds x depth) for the descendant walk, as in phase 1,
-/// plus O(n) per memoized compound or selector. The memo tables take n / 4 bytes each, and the position tables 20n bytes
-/// once. Recursion depth is bounded by <see cref="SvgStyleSheet.MaxCompoundsPerSelector"/> times
-/// <see cref="SvgStyleSheet.MaxSelectorNesting"/>.
+/// plus O(n) per memoized compound or selector. The memo tables take n / 4 bytes each, the <c>of S</c> positions 8n bytes
+/// per list, and the sibling positions 20n bytes once. Recursion depth is bounded by
+/// <see cref="SvgStyleSheet.MaxCompoundsPerSelector"/> times <see cref="SvgStyleSheet.MaxSelectorNesting"/>.
+/// </para>
+/// <para>
+/// Memory bounds. A table depends only on a part of a selector: the <c>of S</c> positions and the memo of a functional
+/// pseudo-class on its argument list, the memo of a subsequent-sibling scan on the compounds left of it. Parts that are
+/// equal by structure (<see cref="SvgCssSelectorEquality"/>) share one table, so many rules with the same part cost one
+/// table. The total of the tables that remain is bounded by <see cref="MaxTableBytes"/>: a style sheet with many
+/// different such parts over many elements fails the load instead of taking their product in memory.
 /// </para>
 /// </remarks>
 internal sealed class SvgCssMatcher
@@ -48,8 +55,16 @@ internal sealed class SvgCssMatcher
     private readonly List<string> classNames;
     private readonly SvgCssAttributeValues? attributes;
     private readonly bool[]? content;
+
+    // The tables by memo key and by simple selector index, and the same tables by the structure of the selector part that
+    // they depend on, so that equal parts of different rules share one table (SvgCssSelectorEquality).
     private Dictionary<int, byte[]>? memo;
     private Dictionary<int, (int[] Index, int[] Count)>? filtered;
+    private Dictionary<(int First, int Last), byte[]>? sharedPrefixMemo;
+    private Dictionary<int, byte[]>? sharedArgumentMemo;
+    private Dictionary<int, (int[] Index, int[] Count)>? sharedFiltered;
+    private SvgCssSelectorEquality? equality;
+    private long tableBytes;
     private int[]? previousSibling;
     private int[]? childIndex;
     private int[]? childCount;
@@ -107,6 +122,18 @@ internal sealed class SvgCssMatcher
     /// <see langword="null"/> when no element has a language attribute.
     /// </summary>
     public Dictionary<int, string>? Languages { get; init; }
+
+    /// <summary>
+    /// Gets the largest total number of bytes of the memo and position tables, from
+    /// <see cref="SvgLimits.MaxSelectorTableBytes"/>. A match that needs more fails with
+    /// <see cref="InvalidImageContentException"/>.
+    /// </summary>
+    public long MaxTableBytes { get; init; } = SvgLimits.DefaultMaxSelectorTableBytes;
+
+    /// <summary>
+    /// Gets the structural comparers of the selectors of the sheet, created when the first table is.
+    /// </summary>
+    private SvgCssSelectorEquality Equality => this.equality ??= new SvgCssSelectorEquality(this.sheet);
 
     /// <summary>
     /// Collects the ranks of the rules that match an element, in ascending cascade precedence.
@@ -501,7 +528,7 @@ internal sealed class SvgCssMatcher
     private MatchResult MatchSubsequentSibling(ReadOnlySpan<SvgElement> elements, int first, int compound, int element)
     {
         this.EnsureSiblingIndex(elements);
-        byte[] table = this.GetMemo(compound, elements.Length);
+        byte[] table = this.GetPrefixMemo(first, compound, elements.Length);
         ValueListBuilder<int> chain = new(stackalloc int[16]);
         try
         {
@@ -705,8 +732,7 @@ internal sealed class SvgCssMatcher
         byte[]? table = null;
         if (simple.IsComplex)
         {
-            // Simple selector keys are negative, so they never collide with the compound keys of the sibling scan.
-            table = this.GetMemo(~index, elements.Length);
+            table = this.GetArgumentMemo(index, elements.Length);
             int known = ReadMemo(table, element);
             if (known != 0)
             {
@@ -763,7 +789,15 @@ internal sealed class SvgCssMatcher
         this.filtered ??= [];
         if (!this.filtered.TryGetValue(index, out (int[] Index, int[] Count) table))
         {
-            table = (new int[elements.Length], new int[elements.Length]);
+            // The positions depend only on the list S, so selectors with equal lists share one table.
+            this.sharedFiltered ??= new(this.Equality.Arguments);
+            if (!this.sharedFiltered.TryGetValue(index, out table))
+            {
+                this.Charge(8L * elements.Length);
+                table = (new int[elements.Length], new int[elements.Length]);
+                this.sharedFiltered.Add(index, table);
+            }
+
             this.filtered.Add(index, table);
         }
 
@@ -803,21 +837,82 @@ internal sealed class SvgCssMatcher
         => ref CollectionsMarshal.AsSpan(this.sheet.FunctionalSelectors)[simple.Data];
 
     /// <summary>
-    /// Gets the 2-bit memo table of a key, creating it on first use.
+    /// Gets the 2-bit memo table of the subsequent-sibling scan of a compound, creating it on first use. The entries
+    /// depend only on the compounds from the leftmost one to this one, so compounds with equal such prefixes share a table.
     /// </summary>
-    /// <param name="key">The key: a compound index, or the complement of a simple selector index.</param>
+    /// <param name="first">The index of the leftmost compound of the selector.</param>
+    /// <param name="compound">The index of the compound right of the combinator.</param>
     /// <param name="elementCount">The number of elements.</param>
     /// <returns>The table.</returns>
-    private byte[] GetMemo(int key, int elementCount)
+    private byte[] GetPrefixMemo(int first, int compound, int elementCount)
     {
         this.memo ??= [];
-        if (!this.memo.TryGetValue(key, out byte[]? table))
+        if (!this.memo.TryGetValue(compound, out byte[]? table))
         {
-            table = new byte[(elementCount + 3) >> 2];
-            this.memo.Add(key, table);
+            this.sharedPrefixMemo ??= new(this.Equality.Prefixes);
+            if (!this.sharedPrefixMemo.TryGetValue((first, compound), out table))
+            {
+                table = this.CreateMemo(elementCount);
+                this.sharedPrefixMemo.Add((first, compound), table);
+            }
+
+            this.memo.Add(compound, table);
         }
 
         return table;
+    }
+
+    /// <summary>
+    /// Gets the 2-bit memo table of the arguments of a functional pseudo-class, creating it on first use. The entries
+    /// depend only on the argument list, so pseudo-classes with equal lists share a table.
+    /// </summary>
+    /// <param name="index">The index of the simple selector.</param>
+    /// <param name="elementCount">The number of elements.</param>
+    /// <returns>The table.</returns>
+    private byte[] GetArgumentMemo(int index, int elementCount)
+    {
+        // Simple selector keys are negative, so they never collide with the compound keys of the sibling scan.
+        this.memo ??= [];
+        if (!this.memo.TryGetValue(~index, out byte[]? table))
+        {
+            this.sharedArgumentMemo ??= new(this.Equality.Arguments);
+            if (!this.sharedArgumentMemo.TryGetValue(index, out table))
+            {
+                table = this.CreateMemo(elementCount);
+                this.sharedArgumentMemo.Add(index, table);
+            }
+
+            this.memo.Add(~index, table);
+        }
+
+        return table;
+    }
+
+    /// <summary>
+    /// Creates an empty 2-bit memo table and charges its bytes.
+    /// </summary>
+    /// <param name="elementCount">The number of elements.</param>
+    /// <returns>The table.</returns>
+    private byte[] CreateMemo(int elementCount)
+    {
+        int length = (elementCount + 3) >> 2;
+        this.Charge(length);
+        return new byte[length];
+    }
+
+    /// <summary>
+    /// Adds the bytes of a new table to the total and fails the load when the total exceeds <see cref="MaxTableBytes"/>.
+    /// </summary>
+    /// <param name="bytes">The bytes of the table.</param>
+    /// <exception cref="InvalidImageContentException">The total exceeds the limit.</exception>
+    private void Charge(long bytes)
+    {
+        this.tableBytes += bytes;
+        if (this.tableBytes > this.MaxTableBytes)
+        {
+            throw new InvalidImageContentException(
+                $"Matching the selectors of the SVG document needs more than the selector table limit of {this.MaxTableBytes} bytes.");
+        }
     }
 
     /// <summary>
@@ -833,6 +928,7 @@ internal sealed class SvgCssMatcher
         }
 
         int n = elements.Length;
+        this.Charge(20L * n);
         int[] previous = new int[n];
         int[] index = new int[n];
         int[] count = new int[n];

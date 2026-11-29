@@ -264,11 +264,12 @@ internal sealed partial class SvgResolver
         // tiles; filters below the limit, which are most filters, keep their full resolution.
         int halvings = Math.Min(Math.Max(this.filterNesting - FullBudgetFilterNesting, 0), 30);
         int maxPixels = Math.Max(this.loadOptions.Limits.MaxFilterPixels >> halvings, 1);
+        long maxTotalPixels = Math.Max(this.loadOptions.Limits.MaxFilterTotalPixels >> halvings, 1);
 
         // An element without content still renders through its filter, because primitives such as feFlood produce
         // output without input.
         List<SvgFilterNode> filters = this.filterNodes ??= [];
-        filters.Add(new SvgFilterNode(content, graphs, maxPixels));
+        filters.Add(new SvgFilterNode(content, graphs, maxPixels, maxTotalPixels));
         this.nodes.Add(new SvgRenderNode
         {
             Kind = SvgRenderNodeKind.Filter,

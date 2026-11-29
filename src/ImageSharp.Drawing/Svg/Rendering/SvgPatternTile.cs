@@ -7,7 +7,7 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Drawing.Svg;
 
 /// <summary>
-/// The resolved content of one <c>pattern</c> tile, and the cache of its renders at the resolutions that draws ask for.
+/// The resolved content of one <c>pattern</c> tile, and its renders at the resolutions that draws ask for.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,25 +18,32 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// between tiles. The canvas bounds clip the content to the tile, which is the <c>overflow: hidden</c> of a pattern.
 /// </para>
 /// <para>
-/// Tiles render on first use per pixel size and stay in a small cache that is shared by every render of the document,
-/// so the cache is guarded by a lock. A tile renders while the lock is held, so concurrent first draws of one pattern
-/// render it once. Nested patterns have their own tiles and locks; the resolve stage has rejected reference cycles, so a
-/// render never waits for a lock that it holds.
+/// Tiles render on first use per pixel size. The renders stay in the <see cref="SvgPatternTileStore"/> of the document,
+/// which every render of the document shares and which bounds the pixels of all kept renders together. A tile renders
+/// while the lock of the tile is held, so concurrent first draws of one pattern render it once. Nested patterns have
+/// their own tiles and locks; the resolve stage has rejected reference cycles, so a render never waits for a lock that it
+/// holds.
+/// </para>
+/// <para>
+/// A tile renders with the configuration of the draw that asks for it, so the degree of parallelism and the memory
+/// allocator of the caller apply. The working buffers of the render return to that allocator before the render returns.
+/// The pixels go into a managed array that belongs to no allocator, so a kept render holds no memory of the allocator
+/// of the draw that made it, and a later draw with another configuration uses it as it is. The pixels of a render do not
+/// depend on the configuration.
 /// </para>
 /// </remarks>
 internal sealed class SvgPatternTile
 {
     /// <summary>
-    /// The number of tile renders, at different pixel sizes, that the cache keeps. A document drawn at a few output sizes
-    /// reuses its tiles; a document drawn at ever new sizes replaces the oldest entry instead of growing.
+    /// The number of renders, at different pixel sizes, that one tile keeps. A document drawn at a few output sizes reuses
+    /// its tiles; a document drawn at ever new sizes replaces the least recently used render instead of growing.
     /// </summary>
-    private const int CacheSize = 4;
+    public const int CacheSize = 4;
 
     private readonly SvgDocument content;
     private readonly int maxPixels;
-    private readonly (int Width, int Height, SvgTexture Texture)[] cache = new (int, int, SvgTexture)[CacheSize];
-    private int cacheCount;
-    private int nextSlot;
+    private readonly SvgPatternTileStore store;
+    private readonly object renderLock = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SvgPatternTile"/> class.
@@ -46,10 +53,12 @@ internal sealed class SvgPatternTile
     /// The largest number of pixels of one tile render: <see cref="SvgLimits.MaxPatternTilePixels"/>, lowered for a tile
     /// of a deeply nested pattern.
     /// </param>
-    public SvgPatternTile(SvgDocument content, int maxPixels)
+    /// <param name="store">The store of the kept renders of the document.</param>
+    public SvgPatternTile(SvgDocument content, int maxPixels, SvgPatternTileStore store)
     {
         this.content = content;
         this.maxPixels = maxPixels;
+        this.store = store;
     }
 
     /// <summary>
@@ -63,29 +72,37 @@ internal sealed class SvgPatternTile
     public int MaxPixels => this.maxPixels;
 
     /// <summary>
-    /// Returns the tile rendered at a pixel size, rendering it on first use.
+    /// Gets the nodes of the kept renders of this tile in the store, <see cref="CacheSize"/> slots with
+    /// <see langword="null"/> for a free one. Only the store reads and writes them, under its lock.
+    /// </summary>
+    internal LinkedListNode<SvgPatternTileStore.Entry>?[] Kept { get; } = new LinkedListNode<SvgPatternTileStore.Entry>?[CacheSize];
+
+    /// <summary>
+    /// Returns the tile rendered at a pixel size, rendering it when the store keeps no render of that size.
     /// </summary>
     /// <param name="width">The width in pixels. It is greater than zero.</param>
     /// <param name="height">The height in pixels. It is greater than zero. The product with the width is at most <see cref="MaxPixels"/>.</param>
+    /// <param name="configuration">The configuration of the draw that asks for the tile.</param>
     /// <returns>The rendered tile.</returns>
-    public SvgTexture GetTexture(int width, int height)
+    public SvgTexture GetTexture(int width, int height, Configuration configuration)
     {
-        lock (this.cache)
+        SvgTexture? texture = this.store.TryGet(this, width, height);
+        if (texture is not null)
         {
-            for (int i = 0; i < this.cacheCount; i++)
+            return texture;
+        }
+
+        lock (this.renderLock)
+        {
+            // Another draw can have rendered the size while this one waited for the lock.
+            texture = this.store.TryGet(this, width, height);
+            if (texture is null)
             {
-                (int w, int h, SvgTexture texture) = this.cache[i];
-                if (w == width && h == height)
-                {
-                    return texture;
-                }
+                texture = this.Render(width, height, configuration);
+                this.store.Add(this, width, height, texture);
             }
 
-            SvgTexture result = this.Render(width, height);
-            this.cache[this.nextSlot] = (width, height, result);
-            this.nextSlot = (this.nextSlot + 1) % CacheSize;
-            this.cacheCount = Math.Min(this.cacheCount + 1, CacheSize);
-            return result;
+            return texture;
         }
     }
 
@@ -94,15 +111,16 @@ internal sealed class SvgPatternTile
     /// </summary>
     /// <param name="width">The width in pixels.</param>
     /// <param name="height">The height in pixels.</param>
+    /// <param name="configuration">The configuration of the draw.</param>
     /// <returns>The texture.</returns>
-    private SvgTexture Render(int width, int height)
+    private SvgTexture Render(int width, int height, Configuration configuration)
     {
         // The canvas draws into a managed array through an image that wraps it. The image does not own the memory, so
         // disposing it leaves the array to the texture, and no pooled buffer outlives this method.
         Rgba32[] pixels = new Rgba32[width * height];
-        using (Image<Rgba32> image = Image.WrapMemory<Rgba32>(Configuration.Default, pixels.AsMemory(), width, height))
+        using (Image<Rgba32> image = Image.WrapMemory<Rgba32>(configuration, pixels.AsMemory(), width, height))
         {
-            using DrawingCanvas canvas = image.Frames.RootFrame.CreateCanvas(Configuration.Default, new DrawingOptions());
+            using DrawingCanvas canvas = image.Frames.RootFrame.CreateCanvas(configuration, new DrawingOptions());
             canvas.DrawSvg(this.content, new RectangleF(0F, 0F, width, height));
         }
 

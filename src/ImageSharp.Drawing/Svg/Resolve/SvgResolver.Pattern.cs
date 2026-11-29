@@ -24,6 +24,12 @@ internal sealed partial class SvgResolver
     private Dictionary<SvgPatternTileKey, SvgPatternTile?>? patternTiles;
 
     /// <summary>
+    /// The store of the kept tile renders, shared by every tile of the document, the tiles of nested patterns included.
+    /// Created with the first tile.
+    /// </summary>
+    private SvgPatternTileStore? patternTileStore;
+
+    /// <summary>
     /// The elements of the <c>href</c> chain that <see cref="TryResolvePattern"/> is following, reused between calls.
     /// </summary>
     private List<int>? referenceScratch;
@@ -286,7 +292,10 @@ internal sealed partial class SvgResolver
 
         SvgRenderNode[] nodes = this.TakeNodes(start, out int maxScopeDepth);
         tile = resolved && nodes.Length > 0
-            ? new SvgPatternTile(this.CreateContentDocument(nodes, new RectangleF(PointF.Empty, size), maxScopeDepth), maxPixels)
+            ? new SvgPatternTile(
+                this.CreateContentDocument(nodes, new RectangleF(PointF.Empty, size), maxScopeDepth),
+                maxPixels,
+                this.patternTileStore ??= new SvgPatternTileStore())
             : null;
 
         if (resolved && cycles == this.patternCycles)

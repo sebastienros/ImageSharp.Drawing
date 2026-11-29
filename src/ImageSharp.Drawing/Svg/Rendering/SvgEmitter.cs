@@ -474,8 +474,9 @@ internal static partial class SvgEmitter
             {
                 // Pattern and image paints build their brush for the device transform of this render.
                 Matrix4x4 transform = this.GetOptions(key).Transform;
-                fill = SvgDeferredPaint.Resolve(fill, in transform);
-                stroke = SvgDeferredPaint.Resolve(stroke, in transform);
+                Configuration configuration = this.canvas.GetConfiguration();
+                fill = SvgDeferredPaint.Resolve(fill, in transform, configuration);
+                stroke = SvgDeferredPaint.Resolve(stroke, in transform, configuration);
             }
 
             if ((node.Flags & SvgDrawFlags.StrokeFirst) != 0)

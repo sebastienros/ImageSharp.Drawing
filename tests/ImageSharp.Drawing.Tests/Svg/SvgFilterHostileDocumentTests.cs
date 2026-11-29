@@ -281,6 +281,57 @@ public class SvgFilterHostileDocumentTests
     }
 
     [Fact]
+    public void ManyNamedResults_StayWithinTheTotalPixelLimit()
+    {
+        // Fifty floods of 256 x 256 pixels that one merge reads are all alive while the merge runs. The total counts them,
+        // the output of the merge, and a converted copy of each input of the merge: (2 x 50 + 1) x 256 x 256 pixels. At
+        // that limit the filter runs at full resolution; one pixel less and it runs at a lower resolution, within the
+        // limit, and still draws the same flood.
+        const int Size = 256;
+        const int Count = 50;
+        const long Limit = ((2L * Count) + 1) * Size * Size;
+        StringBuilder svg = new("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"256\" height=\"256\">"
+            + "<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\">");
+        for (int i = 0; i < Count; i++)
+        {
+            svg.Append(CultureInfo.InvariantCulture, $"<feFlood flood-color=\"#c00\" flood-opacity=\"0.02\" result=\"r{i}\"/>");
+        }
+
+        svg.Append("<feMerge>");
+        for (int i = 0; i < Count; i++)
+        {
+            svg.Append(CultureInfo.InvariantCulture, $"<feMergeNode in=\"r{i}\"/>");
+        }
+
+        svg.Append("</feMerge></filter><rect width=\"256\" height=\"256\" filter=\"url(#f)\"/></svg>");
+
+        (int FullSize, long Peak, Rgba32 Center) Draw(long limit)
+        {
+            SvgDocument document = SvgDocument.Parse(
+                svg.ToString(),
+                new SvgLoadOptions { CacheScenes = false, Limits = new SvgLimits { MaxFilterTotalPixels = limit } });
+            TestMemoryAllocator allocator = new();
+            Configuration configuration = Configuration.Default.Clone();
+            configuration.MemoryAllocator = allocator;
+            using Image<Rgba32> image = new(configuration, 300, 300);
+            image.Mutate(configuration, x => x.Paint(canvas => canvas.DrawSvg(document, PointF.Empty)));
+            int fullSize = allocator.AllocationLog.Count(request => request.Length == Size * Size);
+            return (fullSize, allocator.PeakLiveBytes, image[Size / 2, Size / 2]);
+        }
+
+        (int atLimitFullSize, long atLimitPeak, Rgba32 atLimitCenter) = Draw(Limit);
+        (int overFullSize, long overPeak, Rgba32 overCenter) = Draw(Limit - 1);
+        this.output.WriteLine($"at the limit: peak {atLimitPeak / 1024} KB; one pixel below: peak {overPeak / 1024} KB");
+
+        Assert.True(atLimitFullSize >= Count + 1, $"{atLimitFullSize} images of full size");
+        Assert.Equal(0, overFullSize);
+
+        // 4 bytes per pixel of the limit, the image of 300 x 300 pixels, and 1 MB for the other buffers of the draw.
+        Assert.InRange(overPeak, 1, (Limit * 4) + (300 * 300 * 4) + (1 << 20));
+        Assert.Equal(atLimitCenter, overCenter);
+    }
+
+    [Fact]
     public void MergeOfOneInputManyTimes_ConvertsItOnce()
     {
         // The flood is in linearRGB and SourceGraphic in sRGB, so the merge converts SourceGraphic. Fifty nodes that

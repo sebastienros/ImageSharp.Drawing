@@ -222,7 +222,7 @@ public sealed class CubicBezierLineSegment : ILineSegment
             // run to the depth limit and produce about two million points. Such a curve keeps only its end points.
             if (IsFinite(p0) && IsFinite(p1) && IsFinite(p2) && IsFinite(p3))
             {
-                SubdivideAndAppend(0F, 1F, p0, p3, p0, p1, p2, p3, ref output, 0);
+                SubdivideAndAppend(0F, 1F, p0, p3, p0, p1, p2, p3, GetFlatnessSqrTolerance(p0, p1, p2, p3), ref output, 0);
             }
 
             output.Add((PointF)p3);
@@ -238,6 +238,34 @@ public sealed class CubicBezierLineSegment : ILineSegment
     private static bool IsFinite(Vector2 point) => float.IsFinite(point.X) && float.IsFinite(point.Y);
 
     /// <summary>
+    /// Returns the squared flatness tolerance of one cubic: <see cref="FlatnessSqrTolerance"/>, or the rounding error of
+    /// the flatness test at the magnitude of the control points when that is larger.
+    /// </summary>
+    /// <remarks>
+    /// The flatness test compares two points computed in single precision: the curve point at the middle of a span (a
+    /// sum of four products) and the middle of its chord. Each carries a rounding error of a few units in the last place
+    /// of the largest coordinate <c>m</c>, about <c>m × 2^-24</c> per operation, so the measured deviation can be wrong by
+    /// up to about <c>8 × m × 2^-24 = m × 2^-21</c>. When that exceeds the tolerance of 1/64, the test can fail at every
+    /// depth however flat the span is, and the subdivision runs to its depth limit: about two million points per cubic.
+    /// The tolerance therefore never goes below that error. It changes nothing while <c>m</c> is at most 2^15 = 32768
+    /// (2^15 × 2^-21 = 2^-6 = 1/64); above that, the polyline is as close to the curve as single precision can place
+    /// it. Since the deviation of a span shrinks four times per level and starts at most at the size of the control
+    /// polygon (a few times <c>m</c>), a span meets the tolerance within about 11 levels, so a cubic gives at most about
+    /// 2^11 points.
+    /// </remarks>
+    /// <param name="p0">The start point of the cubic.</param>
+    /// <param name="p1">The first control point of the cubic.</param>
+    /// <param name="p2">The second control point of the cubic.</param>
+    /// <param name="p3">The end point of the cubic.</param>
+    /// <returns>The squared tolerance.</returns>
+    private static float GetFlatnessSqrTolerance(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3)
+    {
+        Vector2 extent = Vector2.Max(Vector2.Max(Vector2.Abs(p0), Vector2.Abs(p1)), Vector2.Max(Vector2.Abs(p2), Vector2.Abs(p3)));
+        float roundingError = MathF.Max(extent.X, extent.Y) * (1F / (1 << 21));
+        return MathF.Max(FlatnessSqrTolerance, roundingError * roundingError);
+    }
+
+    /// <summary>
     /// Recursively subdivides the scaled cubic segment, appending midpoints in left-to-right order.
     /// </summary>
     /// <typeparam name="TSink">The receiver of the points.</typeparam>
@@ -249,6 +277,7 @@ public sealed class CubicBezierLineSegment : ILineSegment
     /// <param name="p1">The first control point of the cubic.</param>
     /// <param name="p2">The second control point of the cubic.</param>
     /// <param name="p3">The end point of the cubic.</param>
+    /// <param name="flatnessSqrTolerance">The squared flatness tolerance of the cubic (<see cref="GetFlatnessSqrTolerance"/>).</param>
     /// <param name="output">The receiver of the appended points.</param>
     /// <param name="depth">The current recursion depth; used to bound the subdivision.</param>
     private static void SubdivideAndAppend<TSink>(
@@ -260,6 +289,7 @@ public sealed class CubicBezierLineSegment : ILineSegment
         Vector2 p1,
         Vector2 p2,
         Vector2 p3,
+        float flatnessSqrTolerance,
         ref TSink output,
         int depth)
         where TSink : struct, IPointSink
@@ -280,14 +310,14 @@ public sealed class CubicBezierLineSegment : ILineSegment
         // Each end is halved before the sum, so two ends near the largest float do not overflow to infinity,
         // which would fail the flatness test at every depth. Halving is exact, so the midpoint is the same value.
         Vector2 chordMid = (left * 0.5F) + (right * 0.5F);
-        if (depth > 0 && (mid - chordMid).LengthSquared() <= FlatnessSqrTolerance)
+        if (depth > 0 && (mid - chordMid).LengthSquared() <= flatnessSqrTolerance)
         {
             return;
         }
 
-        SubdivideAndAppend(t0, midT, left, mid, p0, p1, p2, p3, ref output, depth + 1);
+        SubdivideAndAppend(t0, midT, left, mid, p0, p1, p2, p3, flatnessSqrTolerance, ref output, depth + 1);
         output.Add((PointF)mid);
-        SubdivideAndAppend(midT, t1, mid, right, p0, p1, p2, p3, ref output, depth + 1);
+        SubdivideAndAppend(midT, t1, mid, right, p0, p1, p2, p3, flatnessSqrTolerance, ref output, depth + 1);
     }
 
     /// <summary>
