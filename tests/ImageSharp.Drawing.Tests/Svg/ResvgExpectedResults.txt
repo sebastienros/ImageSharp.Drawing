@@ -1,5 +1,5 @@
 # Expected results of the resvg conformance test suite (linebender/resvg-test-suite, commit d8e0643), checked by
-# SvgResvgConformanceTests. Fetch the suite with: node tests/SvgTools/fetch-resvg-tests.js
+# SvgResvgConformanceTests. Fetch the suite with: dotnet run tests/SvgTools/fetch-resvg-tests.cs
 #
 # Format: one line per test: <path under tests/> <outcome> [reason]. The outcome is pass, fail, or skip. A fail or skip
 # line needs a reason. The reason starts with its group, followed by a colon; the test summary counts failures by group.
@@ -12,7 +12,7 @@
 # that channel over the 3 x 3 neighbourhood in the other image, widened by 24; a pixel that does not match in either
 # direction is mismatched. A test passes with at most 40 mismatched pixels.
 #
-# Calibration (Chromium renders of the whole suite through tests/SvgTools/render-svg.js at the reference size, compared
+# Calibration (Chromium renders of the whole suite through tests/SvgTools/render-svg.cs at the reference size, compared
 # with the reference PNGs; tests outside the text category, because text depends on installed fonts):
 # - Of the 1146 tests that results.csv records as passed by Chrome, the Chromium render passes 90.8%. The pass rate stops
 #   rising at 40 pixels. The rest fail for reasons other than antialiasing: text inside non-text tests, sizing tests,
@@ -25,7 +25,7 @@
 #
 # Text (phase 3). The runner loads the fonts of the suite (fonts/) and maps the generic families as the resvg
 # test harness does (serif Noto Serif, sans-serif Noto Sans, cursive Yellowtail, fantasy Sedgwick Ave Display,
-# monospace Noto Mono). Chromium with the same fonts (render-svg.js --resvg-fonts) passes 59 of the 340 text tests that
+# monospace Noto Mono). Chromium with the same fonts (render-svg.cs --resvg-fonts) passes 59 of the 340 text tests that
 # are not undefined behavior. 253 text tests draw a 0.5 wide crosshair line. At 500 px its horizontal stroke covers
 # y = 249.375 to 250.625, so rows 249 and 250 each have an exact coverage of 0.625 (alpha 159); this renderer gives
 # 159 and 159. The reference and Chromium give 128 and 192: tiny-skia and Skia sample coverage on 4 sub-rows per pixel,

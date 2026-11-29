@@ -20,7 +20,7 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The suite is not part of the repository. <c>node tests/SvgTools/fetch-resvg-tests.js</c> fetches it into
+/// The suite is not part of the repository. <c>dotnet run tests/SvgTools/fetch-resvg-tests.cs</c> fetches it into
 /// <c>tests/Images/External/resvg-test-suite</c>. Without it the test returns early.
 /// </para>
 /// <para>
@@ -59,7 +59,7 @@ public class SvgResvgConformanceTests
 
     /// <summary>
     /// The environment variable that names a directory of Chromium renders of the suite, with the layout of its
-    /// <c>tests</c> directory (<c>tests/SvgTools/render-svg.js --resvg-fonts</c> at the reference size). When it is set,
+    /// <c>tests</c> directory (<c>tests/SvgTools/render-svg.cs --resvg-fonts</c> at the reference size). When it is set,
     /// the summary also counts the text tests for those renders. It changes no outcome.
     /// </summary>
     private const string ChromiumRendersVariable = "RESVG_CHROMIUM_RENDERS";
@@ -122,7 +122,7 @@ public class SvgResvgConformanceTests
         {
             this.output.WriteLine(
                 $"The resvg test suite is not in {suiteDirectory}. " +
-                "Run 'node tests/SvgTools/fetch-resvg-tests.js' to fetch it. The test did not run.");
+                "Run 'dotnet run tests/SvgTools/fetch-resvg-tests.cs' to fetch it. The test did not run.");
             return;
         }
 

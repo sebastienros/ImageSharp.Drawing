@@ -10,7 +10,7 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 /// Tests the full selector set through <see cref="SvgReader"/>: combinators, attribute selectors, the structural
 /// pseudo-classes, the logical pseudo-classes, specificity, invalid selectors, and the cost bounds of matching. The
 /// expectations follow Selectors Level 4 and CSS Syntax Level 3; where those leave the outcome open, they follow Chromium,
-/// checked with tests/SvgTools/render-svg.js.
+/// checked with tests/SvgTools/render-svg.cs.
 /// </summary>
 public class SvgSelectorTests
 {

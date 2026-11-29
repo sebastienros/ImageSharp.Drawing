@@ -9,7 +9,7 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 
 /// <summary>
 /// <c>var()</c> substitution at computed-value time (CSS Custom Properties Level 1). Each case was checked with the
-/// Chromium oracle (tests/SvgTools/render-svg.js) on the same markup.
+/// Chromium oracle (tests/SvgTools/render-svg.cs) on the same markup.
 /// </summary>
 public class SvgCssVariableTests
 {

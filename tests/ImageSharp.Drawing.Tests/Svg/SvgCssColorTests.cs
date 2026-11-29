@@ -8,7 +8,7 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 
 /// <summary>
 /// The color functions of CSS Color Levels 4 and 5. Every expected color is what the Chromium oracle
-/// (tests/SvgTools/render-svg.js) paints for the value in <c>fill</c>, as an attribute and in CSS alike, read back from
+/// (tests/SvgTools/render-svg.cs) paints for the value in <c>fill</c>, as an attribute and in CSS alike, read back from
 /// the rendered PNG; values outside the sRGB gamut show that Chromium clips each channel. The one exception, rec2020,
 /// says why it follows the specification instead.
 /// </summary>

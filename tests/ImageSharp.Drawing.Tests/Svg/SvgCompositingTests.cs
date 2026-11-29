@@ -368,7 +368,7 @@ public class SvgCompositingTests
     // layer for isolation, a mask, a blend mode, or a clip that needs coverage, a filter, or no layer. The opacity of the
     // group then applies once to the group, so the square draws at 0.5 x 0.5 = 25% (alpha 64), and with two levels of
     // inherit at 12.5% (alpha 32). Each document draws the same pixels as the same document with the literal value 0.5 in
-    // place of {v}. Chromium (tests/SvgTools/render-svg.js) draws the same largest alpha for every document.
+    // place of {v}. Chromium (tests/SvgTools/render-svg.cs) draws the same largest alpha for every document.
     [Theory]
     [InlineData("><g opacity=\"0.5\" style=\"isolation: isolate\">" + GreenSquare + " opacity=\"{v}\"/></g>", 64)]
     [InlineData("><mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask><g opacity=\"0.5\" mask=\"url(#m)\">" + GreenSquare + " opacity=\"{v}\"/></g>", 64)]

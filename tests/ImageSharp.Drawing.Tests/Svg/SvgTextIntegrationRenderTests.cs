@@ -11,7 +11,7 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 
 /// <summary>
 /// Reference image tests for SVG text features in combination. Each reference image was compared with the Chromium
-/// render oracle with the same fonts (<c>node tests/SvgTools/render-svg.js --font-dir &lt;dir with the fonts of the
+/// render oracle with the same fonts (<c>dotnet run tests/SvgTools/render-svg.cs -- --font-dir &lt;dir with the fonts of the
 /// test&gt; --generic-family serif="Open Sans" --width 200 ...</c>; see <c>tests/SvgTools/README.md</c>). Glyph
 /// positions match Chromium up to its hinting. The decoration lines differ where the renderer follows the font metrics
 /// and SVG 1.1 (thickness, overline position, the paint of nested lines), as <c>SvgResolver.TextDecorations.cs</c>

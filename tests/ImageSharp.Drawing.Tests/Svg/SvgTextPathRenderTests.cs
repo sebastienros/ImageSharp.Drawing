@@ -12,7 +12,7 @@ namespace SixLabors.ImageSharp.Drawing.Tests.Svg;
 /// <summary>
 /// Reference image tests for text on a path and for <c>textLength</c>. The documents use Open Sans from
 /// <c>TestFonts</c>. Each reference image was accepted after a comparison with the Chromium render oracle with the same
-/// font: <c>node tests/SvgTools/render-svg.js --font-dir tests/ImageSharp.Drawing.Tests/TestFonts --generic-family
+/// font: <c>dotnet run tests/SvgTools/render-svg.cs -- --font-dir tests/ImageSharp.Drawing.Tests/TestFonts --generic-family
 /// serif="Open Sans" --width 200 ...</c>; see <c>tests/SvgTools/README.md</c>.
 /// </summary>
 [GroupOutput("Svg")]

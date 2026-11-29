@@ -4,19 +4,25 @@ Tools for SVG rendering work. They are not part of `dotnet test` and not a build
 
 | Tool | Purpose |
 |---|---|
-| `render-svg.js` | Renders SVG files to PNG files in headless Chromium. This is the independent oracle for new reference images. |
-| `compare-png.js` | Compares two PNG files and prints difference metrics. |
-| `fetch-resvg-tests.js` | Fetches the resvg conformance tests into `tests/Images/External`, which Git ignores. |
+| `render-svg.cs` | Renders SVG files to PNG files in headless Chromium. This is the independent oracle for new reference images. |
+| `compare-png.cs` | Compares two PNG files and prints difference metrics. |
+| `fetch-resvg-tests.cs` | Fetches the resvg conformance tests into `tests/Images/External`, which Git ignores. |
 
-Requirements: Node.js 22.2 or later and git. `render-svg.js` also needs the `playwright` package and its Chromium build. The development container has both. On another machine, install them with `npm install -g playwright` and `npx playwright install chromium`, and make the global package visible to `require` (for example through `NODE_PATH`). The other two tools use Node built-ins only.
+The tools are file-based C# apps. Requirements: the .NET 10 SDK and git. Node.js is not needed.
 
-Run the commands from the repository root.
+- `render-svg.cs` uses the NuGet package `Microsoft.Playwright` 1.63.0, which `dotnet run` restores. The package carries its own Playwright driver. The tool also needs the Chromium build of that Playwright version. The development container has it. On another machine, install it once with `dotnet run tests/SvgTools/render-svg.cs -- --install-browser`, which runs `playwright install chromium` through the package and downloads the browser into the Playwright browser directory (`~/.cache/ms-playwright` on Linux, or the directory in `PLAYWRIGHT_BROWSERS_PATH`).
+- `compare-png.cs` and `fetch-resvg-tests.cs` use no package. The PNG reader and writer of `compare-png.cs` use `System.IO.Compression` only, so the tool does not depend on ImageSharp, which it is used to check. `fetch-resvg-tests.cs` runs the `git` executable.
+
+Run the commands from the repository root. The arguments of a tool follow `--`.
+
+The first run of a tool, and the first run after a change of its file, compiles it. That takes a few seconds, and longer when NuGet must first download the Playwright package. Later runs start without a build. The repository build settings apply to the tools, so the build output goes to `artifacts/bin/tests/<file>.cs` and `artifacts/obj/tests/<file>.cs`; for `render-svg.cs` it includes a copy of the Playwright driver of about 135 MB. A build prints its compiler warnings to standard output before the output of the tool; the tools build without warnings. Each file turns off two settings that `tests/Directory.Build.props` gives every project under `tests`: `IsTestProject` (it would add xUnit and its entry point) and `ImplicitUsings` (it would add `using SixLabors;`, a namespace that the tools do not reference). `render-svg.cs` also sets `PublishAot=false`, because a file-based app turns on native AOT settings by default and Playwright for .NET then fails at start with "Reflection-based serialization has been disabled for this application".
 
 ## Render oracle
 
 ```
-node tests/SvgTools/render-svg.js [size options] <input.svg> <output.png>
-node tests/SvgTools/render-svg.js [size options] --out-dir <dir> <input.svg>...
+dotnet run tests/SvgTools/render-svg.cs -- [size options] <input.svg> <output.png>
+dotnet run tests/SvgTools/render-svg.cs -- [size options] --out-dir <dir> <input.svg>...
+dotnet run tests/SvgTools/render-svg.cs -- --install-browser
 ```
 
 | Option | Effect |
@@ -39,8 +45,8 @@ Without font options Chromium uses the fonts of the machine. A text render compa
 Examples:
 
 ```
-node tests/SvgTools/render-svg.js --long-edge 1000 tests/Images/Input/Svg/Ghostscript_Tiger.svg tiger.png
-node tests/SvgTools/render-svg.js --width 500 --out-dir out tests/Images/External/resvg-test-suite/tests/shapes/rect/*.svg
+dotnet run tests/SvgTools/render-svg.cs -- --long-edge 1000 tests/Images/Input/Svg/Ghostscript_Tiger.svg tiger.png
+dotnet run tests/SvgTools/render-svg.cs -- --width 500 --out-dir out tests/Images/External/resvg-test-suite/tests/shapes/rect/*.svg
 ```
 
 How it renders:
@@ -49,7 +55,7 @@ How it renders:
 - Intrinsic size: absolute `width` and `height`; a missing or percentage side follows the viewBox aspect ratio; without a viewBox the fallback is 300 x 150. `em` is 16px and `ex` is 8px. These are the rules of `SvgDocument.Size`. Only the size of the rectangle comes from these rules. Chromium does all of the drawing.
 - Chromium renders the file as an image, as an HTML `<img>` element does: scripts do not run and external files do not load. This matches the default security model of the renderer. Tests that need external images, such as `structure/image` in the resvg suite, do not render them.
 - Device scale factor 1, transparent background, sRGB color profile. The PNG has straight alpha.
-- With font options the script writes a temporary fontconfig configuration and starts Chromium with `FONTCONFIG_FILE` pointing to it. The configuration lists only the font directories, maps the generic families, and maps Times New Roman (the default font of Chromium) and every family that no font has to the serif family. The configuration and its font cache are removed when the script ends. This works on Linux, where Chromium finds fonts through fontconfig.
+- With font options the tool writes a temporary fontconfig configuration and starts Chromium with `FONTCONFIG_FILE` pointing to it. The configuration lists only the font directories, maps the generic families, and maps Times New Roman (the default font of Chromium) and every family that no font has to the serif family. The configuration and its font cache are removed when the tool ends. This works on Linux, where Chromium finds fonts through fontconfig.
 - Text references: the repository tests (`SvgTextRenderTests`) use Open Sans from `tests/ImageSharp.Drawing.Tests/TestFonts`. Render them with `--font-dir <dir with OpenSans-Regular.ttf> --generic-family "serif=Open Sans"`. The resvg conformance tests use `--resvg-fonts tests/Images/External/resvg-test-suite/fonts`.
 - `paris-30k.svg` has no size and no viewBox. To render the whole map, pass `--view-box "0 0 1096 1060" --width 1096`, or render the copy that `--verify svg` writes (see below), which has a viewport.
 
@@ -58,7 +64,7 @@ Before you accept a new reference image for a render test, render the same SVG w
 ## PNG comparison
 
 ```
-node tests/SvgTools/compare-png.js [options] <expected.png> <actual.png>
+dotnet run tests/SvgTools/compare-png.cs -- [options] <expected.png> <actual.png>
 ```
 
 | Option | Effect |
@@ -74,15 +80,15 @@ Output:
 - `max channel difference`: in straight alpha, and premultiplied (color times alpha), which ignores the color of transparent pixels.
 - `mean channel difference`: the mean absolute difference per channel.
 
-Exit codes: 0 compared, 1 above `--max-difference`, 2 size mismatch, 3 usage error. Interlaced PNG files are not supported.
+Exit codes: 0 compared, 1 above `--max-difference` or a file that cannot be read, 2 size mismatch, 3 usage error. Interlaced PNG files are not supported.
 
 ## resvg conformance tests
 
 ```
-node tests/SvgTools/fetch-resvg-tests.js [suite|resvg|all]
+dotnet run tests/SvgTools/fetch-resvg-tests.cs -- [suite|resvg|all]
 ```
 
-The script clones a pinned commit with a sparse, depth 1, blob-filtered fetch, then prints the number of tests per category. A second run with the same commit does nothing. The files are not committed.
+The tool clones a pinned commit with a sparse, depth 1, blob-filtered fetch, then prints the number of tests per category. A second run with the same commit does nothing. The files are not committed.
 
 | Source | Repository and commit | Destination | Tests | PNG files |
 |---|---|---|---|---|
@@ -126,7 +132,7 @@ For information, without changing any outcome, the summary also counts the faili
 
 ```
 for d in tests/Images/External/resvg-test-suite/tests/text/*/; do
-  node tests/SvgTools/render-svg.js --resvg-fonts tests/Images/External/resvg-test-suite/fonts --width 500 --height 500 \
+  dotnet run tests/SvgTools/render-svg.cs -- --resvg-fonts tests/Images/External/resvg-test-suite/fonts --width 500 --height 500 \
     --out-dir <dir>/text/$(basename $d) $d*.svg
 done
 RESVG_CHROMIUM_RENDERS=<dir> dotnet test tests/ImageSharp.Drawing.Tests -c Release --filter FullyQualifiedName~SvgResvgConformanceTests
@@ -155,7 +161,7 @@ dotnet artifacts/bin/tests/ImageSharp.Drawing.Benchmarks/Release/net10.0/ImageSh
 ```
 
 - `--svg-info` prints the libvips version and configuration and renders the Tiger with both renderers, to prove that the native libraries load.
-- `--verify svg <long edge>` writes, for every corpus document, the exact input bytes (`<name>.svg`) and the output of each renderer (`<name>-svgskia.png`, `<name>-netvips.png`, `<name>-imagesharp.png`) to `svg-<long edge>-verify` next to the assembly. It also checks that the ImageSharp.Drawing retained scene gives the same pixels as a fresh render. Render the `.svg` files with `render-svg.js --long-edge <long edge> --out-dir <dir>` and compare. Design section 9.3 asks for this check before benchmark numbers count.
+- `--verify svg <long edge>` writes, for every corpus document, the exact input bytes (`<name>.svg`) and the output of each renderer (`<name>-svgskia.png`, `<name>-netvips.png`, `<name>-imagesharp.png`) to `svg-<long edge>-verify` next to the assembly. It also checks that the ImageSharp.Drawing retained scene gives the same pixels as a fresh render. Render the `.svg` files with `render-svg.cs -- --long-edge <long edge> --out-dir <dir>` and compare. Design section 9.3 asks for this check before benchmark numbers count.
 - `FONTCONFIG_FILE=$PWD/tests/ImageSharp.Drawing.Benchmarks/Svg/fonts.conf` before the command gives NetVips (librsvg through Pango and fontconfig) the font files of the benchmarks and no other font. ImageSharp.Drawing loads the same files into its font collection and Svg.Skia gets a typeface provider for each (`SvgBenchmarkFonts`); the SkiaSharp native assets of the benchmarks are built without fontconfig. The text documents of the corpus name their family (Open Sans), so no output depends on the fonts of the machine. Without the variable, `--verify` and `--svg-info` print a warning.
 - `SVG_BENCHMARK_CORPUS=<entry>,<entry>` and `SVG_BENCHMARK_SIZES=<px>,<px>` limit the corpus entries and the long-edge sizes of a run; the benchmark processes inherit them. Example: `SVG_BENCHMARK_CORPUS=TextHeavy,TextDecorations SVG_BENCHMARK_SIZES=100,1000 dotnet ... --filter "*.Svg.*" --job short`.
 - `--profile svg <iterations> <corpus entry> <long edge> [single]` prints the mean time and the allocated bytes of each ImageSharp.Drawing stage: the XML read with the cascade, the resolve stage, the emit stage, the scene build, and the scene render. `single` uses one thread.
