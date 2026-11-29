@@ -125,6 +125,37 @@ public class SvgCompositingTests
         Assert.Equal(nodes[0].Bounds, mask.Bounds);
     }
 
+    // A symbol renders only through use, and a use element renders nothing when the conditions of its target fail, so
+    // neither adds to the box of the group that holds it.
+    [Theory]
+    [InlineData("<symbol><rect width=\"200\" height=\"200\"/></symbol>")]
+    [InlineData("<defs><rect id=\"r\" width=\"200\" height=\"200\" requiredExtensions=\"urn:none\"/></defs><use href=\"#r\"/>")]
+    public void Mask_BoxOfAGroupLeavesOutChildrenThatDoNotRender(string child)
+    {
+        SvgDocument document = SvgDocument.Parse(
+            SvgOpen + "><mask id=\"m\" x=\"0\" y=\"0\" width=\"0.5\" height=\"1\"><rect width=\"20\" height=\"20\" fill=\"white\"/></mask>"
+            + $"<g mask=\"url(#m)\">{child}<rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/></g></svg>");
+        SvgRenderNode[] nodes = document.Nodes.ToArray();
+
+        Assert.Equal(SvgRenderNodeKind.BeginLayer, nodes[0].Kind);
+        Assert.Equal(new RectangleF(2, 2, 8, 16), nodes[0].Bounds);
+    }
+
+    // The x and y that CSS sets on a use element move its stroke box as they move its object bounding box and its content.
+    [Theory]
+    [InlineData("inset(0 2px 0 0)")]
+    [InlineData("inset(0 2px 0 0) fill-box")]
+    public void ClipShape_BoxOfAUseElementTakesItsPositionFromCss(string clipPath)
+    {
+        SvgDocument document = SvgDocument.Parse(
+            SvgOpen + "><defs><rect id=\"r\" width=\"4\" height=\"4\"/></defs>"
+            + $"<use href=\"#r\" style=\"x: 10px; clip-path: {clipPath}\"/></svg>");
+        SvgRenderNode clip = document.Nodes.ToArray()[0];
+
+        Assert.Equal(SvgRenderNodeKind.BeginClip, clip.Kind);
+        Assert.Equal(new RectangleF(10, 0, 2, 4), clip.Bounds);
+    }
+
     // A clip or mask region without area, or objectBoundingBox units on an element without a box, render nothing.
     [Theory]
     [InlineData("<clipPath id=\"c\"/><rect width=\"10\" height=\"10\" clip-path=\"url(#c)\"/>")]

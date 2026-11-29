@@ -426,19 +426,27 @@ internal sealed partial class SvgResolver
     /// Returns the geometry that a <c>text</c> element adds to a <c>clipPath</c>: the outlines of its visible glyphs in
     /// its user space, as one path. The glyph outlines are transformed copies here, because a clip takes one path.
     /// </summary>
+    /// <remarks>
+    /// The geometry is kept per child of the <c>clipPath</c> and viewport. The style of the text comes from the ancestors
+    /// of the child in the document, not from the clipped element, so every element that the <c>clipPath</c> clips in
+    /// one viewport takes the same geometry, and the text is laid out and counted once for all of them. The layout cache
+    /// alone does not give that: each clipped element computes the style again, and a style that sets or inherits a text
+    /// property then holds a new text style object, which does not compare equal.
+    /// </remarks>
+    /// <param name="child">The child of the <c>clipPath</c>: the <c>text</c> element, or a <c>use</c> element that references it.</param>
     /// <param name="element">The index of the <c>text</c> element.</param>
     /// <param name="style">The computed style of the element.</param>
     /// <param name="viewport">The viewport of the element.</param>
     /// <returns>The path, or <see langword="null"/> when the text has no visible glyph.</returns>
-    private IPath? GetTextClipPath(int element, in SvgComputedStyle style, SizeF viewport)
+    private IPath? GetTextClipPath(int child, int element, in SvgComputedStyle style, SizeF viewport)
     {
-        SvgTextLayout layout = this.GetTextLayout(element, in style, viewport);
-        Dictionary<SvgTextLayout, IPath?> clipPaths = this.TextState.ClipPaths;
-        if (clipPaths.TryGetValue(layout, out IPath? cached))
+        Dictionary<(int Child, SizeF Viewport), IPath?> clipPaths = this.TextState.ClipPaths;
+        if (clipPaths.TryGetValue((child, viewport), out IPath? cached))
         {
             return cached;
         }
 
+        SvgTextLayout layout = this.GetTextLayout(element, in style, viewport);
         this.CountTextCharacters(layout);
         SvgGlyphOutlines outlines = this.TextState.Outlines;
         List<IPath> paths = [];
@@ -465,7 +473,7 @@ internal sealed partial class SvgResolver
 
         AddTextDecorationClipPaths(layout, paths);
         IPath? path = paths.Count == 0 ? null : new ComplexPolygon([.. paths]);
-        clipPaths.Add(layout, path);
+        clipPaths.Add((child, viewport), path);
         return path;
     }
 }

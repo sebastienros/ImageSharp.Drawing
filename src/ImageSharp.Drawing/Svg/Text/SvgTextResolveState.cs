@@ -31,9 +31,9 @@ internal sealed class SvgTextResolveState
     public Dictionary<int, (SvgComputedStyle Style, SizeF Viewport, SvgTextLayout Layout)> Layouts { get; } = [];
 
     /// <summary>
-    /// Gets the clip geometry of each layout that a <c>clipPath</c> uses.
+    /// Gets the clip geometry of the text that each child of a <c>clipPath</c> adds, per viewport.
     /// </summary>
-    public Dictionary<SvgTextLayout, IPath?> ClipPaths { get; } = [];
+    public Dictionary<(int Child, SizeF Viewport), IPath?> ClipPaths { get; } = [];
 
     /// <summary>
     /// Gets or sets the number of characters laid out so far, counted per instance.

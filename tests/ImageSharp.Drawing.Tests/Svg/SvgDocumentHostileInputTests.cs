@@ -219,6 +219,59 @@ public class SvgDocumentHostileInputTests
         Assert.Equal(1, rendered);
     }
 
+    /// <summary>
+    /// A chain of <c>use</c> elements that is longer than the nesting depth limit stops at the limit when a box query
+    /// follows it, as it does when the walk follows it: the bounding box of a clipped group does not recurse once per
+    /// link of the chain until the stack is used up.
+    /// </summary>
+    [Fact]
+    public void LongUseChainInAClippedGroup_StopsAtTheDepthLimit()
+    {
+        const int links = 100_000;
+        StringBuilder chain = new();
+        for (int i = 0; i < links; i++)
+        {
+            chain.Append("<use id=\"u").Append(i).Append("\" href=\"#u").Append(i + 1).Append("\"/>");
+        }
+
+        byte[] data = Encoding.UTF8.GetBytes(
+            Open
+            + "<clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect width=\"1\" height=\"1\"/></clipPath>"
+            + $"<defs>{chain}<rect id=\"u{links}\" width=\"20\" height=\"20\"/></defs>"
+            + "<g clip-path=\"url(#c)\"><use href=\"#u0\"/></g></svg>");
+
+        Assert.Equal(0, RenderOrInvalid(data));
+    }
+
+    /// <summary>
+    /// Nested groups whose transform refers to their own bounding box (<c>transform-box: fill-box</c>) resolve in time
+    /// that does not double with each level of nesting.
+    /// </summary>
+    [Fact]
+    public void NestedFillBoxTransforms_ResolveInBoundedTime()
+    {
+        const int levels = 60;
+        StringBuilder svg = new(Open);
+        for (int i = 0; i < levels; i++)
+        {
+            svg.Append("<g style=\"transform-box: fill-box; transform-origin: 50% 50%; transform: rotate(1deg)\">");
+        }
+
+        svg.Append("<rect width=\"20\" height=\"20\"/>");
+        for (int i = 0; i < levels; i++)
+        {
+            svg.Append("</g>");
+        }
+
+        byte[] data = Encoding.UTF8.GetBytes(svg.Append("</svg>").ToString());
+
+        // Two box queries per level, each of which asks again at every level below, made 2^60 queries.
+        Task<int> render = Task.Run(() => RenderOrInvalid(data));
+
+        Assert.True(render.Wait(TimeSpan.FromSeconds(60)));
+        Assert.Equal(1, render.Result);
+    }
+
     private static int RenderOrInvalid(byte[] data)
     {
         try

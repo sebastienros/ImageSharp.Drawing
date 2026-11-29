@@ -415,7 +415,7 @@ internal sealed partial class SvgResolver
 
         SvgResolveContext shapeContext = new(in shapeStyle, Matrix3x2.Identity, viewport, target.Depth + 1);
         IPath? path = isText
-            ? this.GetTextClipPath(shape, in shapeStyle, viewport)
+            ? this.GetTextClipPath(child, shape, in shapeStyle, viewport)
             : this.GetShape(shape, shapeKind, in shapeContext);
         if (path is null)
         {

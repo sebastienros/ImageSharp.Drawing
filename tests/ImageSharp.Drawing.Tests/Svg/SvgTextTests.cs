@@ -330,6 +330,22 @@ public class SvgTextTests
         Assert.Throws<InvalidImageContentException>(() => SvgDocument.Parse(svg.Append("</svg>").ToString(), options));
     }
 
+    // The text of a clipPath is laid out once for all the elements that the clipPath clips, so its characters count once.
+    // The root element sets a font family here, as most documents with text do.
+    [Fact]
+    public void Limits_TextOfAClipPathCountsOnceForEveryClippedElement()
+    {
+        SvgLoadOptions options = new(SvgTextRenderTests.Options) { Limits = new SvgLimits { MaxTextCharacters = 30 } };
+        StringBuilder svg = new(SvgOpen);
+        svg.Append("<clipPath id=\"c\"><text y=\"10\">0123456789</text></clipPath>");
+        for (int i = 0; i < 5; i++)
+        {
+            svg.Append("<rect width=\"10\" height=\"10\" clip-path=\"url(#c)\"/>");
+        }
+
+        _ = SvgDocument.Parse(svg.Append("</svg>").ToString(), options);
+    }
+
     [Fact]
     public void Limits_AUseStormOfTextStopsAtALimit()
     {

@@ -617,18 +617,32 @@ internal sealed partial class SvgResolver
 
             case SvgElementKind.Use:
             {
-                ref readonly SvgUseAttributes use = ref this.tree.GetUse(element);
+                // The x and y that CSS sets move the box, as they move the object bounding box and the content.
+                SvgUseAttributes use = this.GetUseAttributes(element, in style);
                 if (use.Href is null
                     || !this.tree.TryGetElementById(use.Href, out int target)
                     || (target <= element && element < this.tree[target].SubtreeEnd)
-                    || !this.TryEnterReference(element))
+                    || (this.tree[target].HasConditionalAttributes && !this.PassesConditions(target)))
+                {
+                    return false;
+                }
+
+                // A chain of use elements recurses once per link and counts against the depth limit, as for the object
+                // bounding box.
+                int targetDepth = context.Depth + 1;
+                if (targetDepth > this.maxDepth)
+                {
+                    throw new InvalidImageContentException($"The SVG document exceeds the nesting depth limit of {this.maxDepth} through use references.");
+                }
+
+                if (!this.TryEnterReference(element))
                 {
                     return false;
                 }
 
                 SvgElementKind targetKind = this.tree[target].Kind;
                 SvgComputedStyle targetStyle = SvgComputedStyle.Compute(in this.tree.GetStyle(target), in style, in this.initialStyle, this.units, targetKind);
-                SvgResolveContext targetContext = new(in targetStyle, Matrix3x2.Identity, context.Viewport, context.Depth + 1);
+                SvgResolveContext targetContext = new(in targetStyle, Matrix3x2.Identity, context.Viewport, targetDepth);
                 bool found = false;
                 RectangleF box = default;
                 if (targetKind is SvgElementKind.Svg or SvgElementKind.Symbol)
@@ -686,12 +700,13 @@ internal sealed partial class SvgResolver
 
         for (int child = this.tree.GetFirstChild(element); child >= 0; child = this.tree.GetNextSibling(child))
         {
-            if (this.tree[child].HasConditionalAttributes && !this.PassesConditions(child))
+            // A symbol renders only through use, so as a child it draws nothing and adds nothing to the box.
+            SvgElementKind kind = this.tree[child].Kind;
+            if (kind == SvgElementKind.Symbol || (this.tree[child].HasConditionalAttributes && !this.PassesConditions(child)))
             {
                 continue;
             }
 
-            SvgElementKind kind = this.tree[child].Kind;
             SvgComputedStyle style = this.ComputeStyle(child, context.Style, context.StyleKey, kind, true, out int styleKey);
             SvgResolveContext childContext = new(in style, Matrix3x2.Identity, viewport, depth, styleKey);
             if (!this.TryGetStrokeBoundingBox(child, in childContext, out RectangleF box))

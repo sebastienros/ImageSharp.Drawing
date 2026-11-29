@@ -231,9 +231,13 @@ internal sealed partial class SvgResolver
     /// <param name="index">The element index.</param>
     /// <param name="style">The computed style of the element.</param>
     /// <param name="referenceBox">The size of the nearest viewport.</param>
+    /// <param name="objectBox">
+    /// The object bounding box of the element in its user space when the caller has computed it, or
+    /// <see langword="null"/> to compute it here when <c>transform-box</c> refers to it.
+    /// </param>
     /// <param name="transform">When this method returns <see langword="true"/>, contains the transform about the origin.</param>
     /// <returns><see langword="true"/> if the element has a transform; otherwise, <see langword="false"/>.</returns>
-    private bool TryGetStyledLocalTransform(int index, in SvgComputedStyle style, SizeF referenceBox, out Matrix3x2 transform)
+    private bool TryGetStyledLocalTransform(int index, in SvgComputedStyle style, SizeF referenceBox, RectangleF? objectBox, out Matrix3x2 transform)
     {
         SvgGeometryStyle geometry = style.Geometry;
         SvgCssTransform? css = geometry.CssTransform;
@@ -257,8 +261,20 @@ internal sealed partial class SvgResolver
         RectangleF box = new(0F, 0F, referenceBox.Width, referenceBox.Height);
         if (geometry.TransformBox != SvgTransformBox.ViewBox)
         {
-            SvgResolveContext boxContext = new(in style, Matrix3x2.Identity, referenceBox, 0);
-            if (!this.TryGetObjectBoundingBox(index, in boxContext, out box))
+            // A box walk passes the box of the element that it has computed. Asking for it again here would make the
+            // walk visit the descendants of the element twice at every level of nesting.
+            bool found = true;
+            if (objectBox is RectangleF known)
+            {
+                box = known;
+            }
+            else
+            {
+                SvgResolveContext boxContext = new(in style, Matrix3x2.Identity, referenceBox, 0);
+                found = this.TryGetObjectBoundingBox(index, in boxContext, out box);
+            }
+
+            if (!found)
             {
                 box = default;
             }
