@@ -26,21 +26,28 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 internal sealed class SvgStyleContext
 {
     private readonly SvgCalcTable? documentCalc;
+    private readonly SvgElementTree? tree;
     private readonly SvgLoadOptions options;
     private SvgPropertyParser? parser;
     private SvgCalcTable? substitutionCalc;
     private SvgFontMatcher? fonts;
     private Dictionary<SvgFontChain, float>? zeroAdvances;
+    private Dictionary<(int Start, float FontSize, float ZeroAdvance, float RootFontSize, SizeF Viewport), SvgDashArray>? computedDashArrays;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SvgStyleContext"/> class.
     /// </summary>
     /// <param name="documentCalc">The math functions of the document, from the element tree, or <see langword="null"/>.</param>
     /// <param name="options">The load options, which name the fonts.</param>
-    public SvgStyleContext(SvgCalcTable? documentCalc, SvgLoadOptions options)
+    /// <param name="tree">
+    /// The element tree, whose dash length table <see cref="ToComputedDashArray"/> reads. The resolve always passes it;
+    /// a context without a tree serves lengths that are not dash arrays.
+    /// </param>
+    public SvgStyleContext(SvgCalcTable? documentCalc, SvgLoadOptions options, SvgElementTree? tree = null)
     {
         this.documentCalc = documentCalc;
         this.options = options;
+        this.tree = tree;
     }
 
     /// <summary>
@@ -78,15 +85,83 @@ internal sealed class SvgStyleContext
     /// <param name="value">The dash array from <see cref="Parser"/>.</param>
     /// <returns>The dash array with its start moved below zero; <c>none</c> stays as it is.</returns>
     public static SvgDashArray ToContextDashArray(SvgDashArray value)
-        => value.IsNone ? value : new SvgDashArray(-value.Start - 1, value.Count);
+        => value.IsNone ? value : new SvgDashArray(-value.Start - 1, value.Count, value.IsFontRelative);
 
     /// <summary>
-    /// Gets the lengths of a dash array whose start is negative, which substitution produced.
+    /// Gets the lengths of a dash array whose start is negative, which substitution or
+    /// <see cref="ToComputedDashArray"/> produced.
     /// </summary>
     /// <param name="value">The dash array.</param>
     /// <returns>The lengths.</returns>
     public ReadOnlySpan<SvgLength> GetDashArray(SvgDashArray value)
         => CollectionsMarshal.AsSpan(this.Parser.DashLengths).Slice(-value.Start - 1, value.Count);
+
+    /// <summary>
+    /// Converts a dash array with font-relative lengths to its computed form: each length that does not depend on the
+    /// viewport becomes pixels with the font of the declaring element, and a percentage, or a math function with one,
+    /// stays as it is, because it refers to the viewport of the element that paints. CSS Values 4 computes font-relative
+    /// lengths this way, so a shape that inherits the list takes the font of the element that declares it.
+    /// </summary>
+    /// <remarks>
+    /// The computed lengths go to the dash length table of <see cref="Parser"/>, and the result indexes that table with a
+    /// negative start, as a substituted value does. A style is computed again by every box query and instance, so the
+    /// result is kept per list and per value that the conversion reads: the font size, the advance of "0" for <c>ch</c>,
+    /// and the root font size and viewport size of the basis. Each computation of the same declaration with the same
+    /// values returns the same range instead of adding lengths again, so the table grows with the distinct values, not
+    /// with the computations. Only lists marked <see cref="SvgDashArray.IsFontRelative"/> come here, so documents
+    /// without them allocate nothing.
+    /// </remarks>
+    /// <param name="value">A dash array of a specified style with <see cref="SvgDashArray.IsFontRelative"/>.</param>
+    /// <param name="fontSize">The computed font size of the declaring element.</param>
+    /// <param name="units">The unit basis with the font of the declaring element, for <c>ch</c>.</param>
+    /// <returns>The computed dash array, which is not font-relative.</returns>
+    public SvgDashArray ToComputedDashArray(SvgDashArray value, float fontSize, SvgUnitBasis units)
+    {
+        // A list from a substitution already lives in the table that receives the result, so its lengths are read by
+        // index: adding to the list can move its storage.
+        List<SvgLength> table = this.Parser.DashLengths;
+
+        // Only ch, alone or in a math function, reads the font, and the advance of "0" is all that it reads. The advance
+        // is asked for only then, because the answer loads the font. 0.5 is the advance without a font (SvgUnits).
+        float zeroAdvance = 0F;
+        for (int i = 0; i < value.Count; i++)
+        {
+            if (this.GetSpecifiedDash(value, table, i).Unit is SvgLengthUnit.Ch or SvgLengthUnit.Calc)
+            {
+                zeroAdvance = units.Font is SvgTextStyle font ? this.GetZeroAdvance(font) : 0.5F;
+                break;
+            }
+        }
+
+        this.computedDashArrays ??= [];
+        (int, float, float, float, SizeF) key = (value.Start, fontSize, zeroAdvance, units.RootFontSize, units.ViewportSize);
+        if (this.computedDashArrays.TryGetValue(key, out SvgDashArray computed))
+        {
+            return computed;
+        }
+
+        int start = table.Count;
+        for (int i = 0; i < value.Count; i++)
+        {
+            SvgLength length = this.GetSpecifiedDash(value, table, i);
+            table.Add(SvgUnits.HasPercentage(length, units) ? length : new SvgLength(SvgUnits.ToPixels(length, fontSize, units), SvgLengthUnit.Px));
+        }
+
+        computed = new SvgDashArray(-start - 1, value.Count);
+        this.computedDashArrays.Add(key, computed);
+        return computed;
+    }
+
+    /// <summary>
+    /// Returns one length of a specified dash array, from the table of the context for a negative start and from the
+    /// element tree otherwise.
+    /// </summary>
+    /// <param name="value">The dash array.</param>
+    /// <param name="table">The dash length table of <see cref="Parser"/>.</param>
+    /// <param name="index">The index of the length in the array.</param>
+    /// <returns>The length.</returns>
+    private SvgLength GetSpecifiedDash(SvgDashArray value, List<SvgLength> table, int index)
+        => value.Start < 0 ? table[-value.Start - 1 + index] : this.tree!.GetDashArray(value)[index];
 
     /// <summary>
     /// Returns the advance of "0" in the first available font of a text style, in ems, which is the <c>ch</c> unit of

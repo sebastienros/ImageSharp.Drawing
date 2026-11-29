@@ -38,6 +38,7 @@ internal sealed class SvgFontMatcher
     private readonly Dictionary<SvgFontKey, SvgFontChain> chains = [];
     private readonly Dictionary<SvgFontKey, SvgFontChain> chainsByValue = new(SvgFontKey.ByValue);
     private readonly Dictionary<(SvgFontFace Face, float Size, FontStyle Style), Font> fonts = [];
+    private readonly Dictionary<(float Weight, SvgFontStyle Style, float Stretch, bool DefaultFirst), SvgFontFallback> fallbacks = [];
     private string[]? familyNames;
     private IReadOnlyFontCollection? collection;
 
@@ -57,6 +58,12 @@ internal sealed class SvgFontMatcher
             this.fallbackFamilies[i] = ParseFamilyOption(fallback[i]);
         }
     }
+
+    /// <summary>
+    /// Gets or sets the number of times that a fallback order added every family of the collection, which the tests read
+    /// to show that chains share the scan.
+    /// </summary>
+    internal int CollectionScans { get; set; }
 
     /// <summary>
     /// Gets the default family of the options.
@@ -96,6 +103,25 @@ internal sealed class SvgFontMatcher
         }
 
         return chain;
+    }
+
+    /// <summary>
+    /// Returns the part of the fallback order after the family list for a set of font properties, shared by every chain
+    /// with the same weight, style, and stretch.
+    /// </summary>
+    /// <param name="key">The font properties; the family list is not used.</param>
+    /// <param name="defaultFirst"><see langword="true"/> when the family list matched no face, so the default family is the primary family.</param>
+    /// <returns>The shared order.</returns>
+    internal SvgFontFallback GetFallback(SvgFontKey key, bool defaultFirst)
+    {
+        (float, SvgFontStyle, float, bool) entry = (key.Weight, key.Style, key.Stretch, defaultFirst);
+        if (!this.fallbacks.TryGetValue(entry, out SvgFontFallback? fallback))
+        {
+            fallback = new SvgFontFallback(this, key, defaultFirst);
+            this.fallbacks.Add(entry, fallback);
+        }
+
+        return fallback;
     }
 
     /// <summary>

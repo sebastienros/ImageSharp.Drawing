@@ -36,6 +36,12 @@ internal sealed class SvgTextResolveState
     public Dictionary<(int Child, SizeF Viewport), IPath?> ClipPaths { get; } = [];
 
     /// <summary>
+    /// Gets or sets the number of layouts that the load created, which is less than the number of laid out instances
+    /// when instances and box queries reuse a layout from <see cref="Layouts"/>.
+    /// </summary>
+    public int LayoutCount { get; set; }
+
+    /// <summary>
     /// Gets or sets the number of characters laid out so far, counted per instance.
     /// </summary>
     public long Characters { get; set; }

@@ -681,6 +681,50 @@ public class SvgStylePropertyTests
         Assert.True(Unsafe.SizeOf<SvgSpecifiedStyle>() <= 264, $"{Unsafe.SizeOf<SvgSpecifiedStyle>()} bytes");
     }
 
+    // A length without a unit is a length in user units in a presentation attribute, and in a style sheet only for the
+    // properties that SVG defines (SVG 1.1, "Basic data types": "For properties defined in CSS2, a length unit identifier
+    // must be provided"; SVG 2 adds <number> to the grammar of the stroke properties). Chromium draws the same in style
+    // sheets. In a style attribute it also takes font-size, letter-spacing, word-spacing, and width without a unit, and
+    // so does this renderer; transform-origin needs the unit in both. A number zero is a valid length everywhere.
+    [Theory]
+    [InlineData("font-size", "20", false, true)]
+    [InlineData("font-size", "0", true, true)]
+    [InlineData("letter-spacing", "20", false, true)]
+    [InlineData("word-spacing", "20", false, true)]
+    [InlineData("width", "50", false, true)]
+    [InlineData("height", "50", false, true)]
+    [InlineData("transform-origin", "50 50", false, false)]
+    [InlineData("x", "50", true, true)]
+    [InlineData("cx", "50", true, true)]
+    [InlineData("r", "20", true, true)]
+    [InlineData("rx", "20", true, true)]
+    [InlineData("baseline-shift", "20", true, true)]
+    [InlineData("stroke-width", "10", true, true)]
+    [InlineData("stroke-dasharray", "10", true, true)]
+    [InlineData("stroke-dashoffset", "5", true, true)]
+    public void UnitlessLengths_NeedAUnitInAStyleSheet_ForPropertiesThatCssDefines(string property, string value, bool inSheet, bool inStyleAttribute)
+    {
+        SvgPropertyId id = SvgPropertyParser.TryGetProperty(property, out SvgPropertyId known) ? known : throw new ArgumentException(property);
+
+        // The sheet comes after the style attribute of an element and before the next one, so the test also shows that
+        // the reader leaves the mode of the style attribute.
+        SvgElementTree tree = Read(
+            $"<rect id=\"first\" style=\"{property}: {value}\"/><style>.c {{ {property}: {value} }}</style>"
+            + $"<rect id=\"sheet\" class=\"c\"/><rect id=\"inline\" style=\"{property}: {value}\"/>");
+
+        Assert.Equal(inSheet, tree.GetStyle(Index(tree, "sheet")).IsSpecified(id));
+        Assert.Equal(inStyleAttribute, tree.GetStyle(Index(tree, "first")).IsSpecified(id));
+        Assert.Equal(inStyleAttribute, tree.GetStyle(Index(tree, "inline")).IsSpecified(id));
+
+        // The presentation attributes of these properties take the number; the geometry properties have attributes of
+        // their own, which are not the property.
+        if (id is not (SvgPropertyId.X or SvgPropertyId.Cx or SvgPropertyId.R or SvgPropertyId.Rx or SvgPropertyId.Width or SvgPropertyId.Height))
+        {
+            tree = Read($"<rect id=\"attribute\" {property}=\"{value}\"/>");
+            Assert.True(tree.GetStyle(Index(tree, "attribute")).IsSpecified(id));
+        }
+    }
+
     private static SvgLength Px(float value) => new(value, SvgLengthUnit.Px);
 
     private static SvgComputedStyle Compute(string content, string id)

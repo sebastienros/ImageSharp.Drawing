@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.Drawing.Svg;
 using SixLabors.ImageSharp.PixelFormats;
@@ -397,6 +398,44 @@ public class SvgSvg2FeatureTests
             options);
 
         Assert.Single(document.Nodes.ToArray());
+    }
+
+    // transform-box: fill-box on a nested svg or a symbol refers to the box of its content in the coordinate system of the
+    // content, inside the view box, which the Chromium oracle then applies in the user space of the element. A use
+    // element sizes the viewport, also for percentages in the content. Each case scales a rectangle by 0.5 about the
+    // origin of the box; the columns are those of the Chromium oracle. The walk computed the box without the size of the
+    // use element (28 to 40), and every walk took the box in the user space of the element.
+    [Theory]
+    [InlineData("<defs><symbol id=\"s\" viewBox=\"0 0 10 10\" {0}>{1}</symbol></defs><use href=\"#s\" width=\"40\" height=\"40\"/>", 10, 22)]
+    [InlineData("<defs><svg id=\"s\" viewBox=\"0 0 10 10\" {0}>{1}</svg></defs><use href=\"#s\" width=\"40\" height=\"40\"/>", 10, 22)]
+    [InlineData("<svg width=\"40\" height=\"40\" viewBox=\"0 0 10 10\" {0}>{1}</svg>", 10, 22)]
+    [InlineData("<svg x=\"10\" width=\"40\" height=\"40\" {0}>{1}</svg>", 9, 12)]
+    [InlineData("<g {0}><svg width=\"40\" height=\"40\" viewBox=\"0 0 10 10\">{1}</svg></g>", 16, 28)]
+    public void FillBoxOfAViewport_IsTheBoxOfItsContent(string format, int first, int end)
+    {
+        const string box = "style=\"transform-box: fill-box; transform-origin: 0 0; transform: scale(0.5)\"";
+        const string rect = "<rect x=\"4\" width=\"6\" height=\"10\" fill=\"green\"/>";
+        using Image<Rgba32> image = Render(string.Format(CultureInfo.InvariantCulture, format, box, rect));
+
+        Assert.Equal(0, image[first - 1, 2].A);
+        Assert.Equal(255, image[first, 2].A);
+        Assert.Equal(255, image[end - 1, 2].A);
+        Assert.Equal(0, image[end, 2].A);
+    }
+
+    // A percentage in the content of a symbol takes the size that the use element gives the viewport, also in the box of
+    // transform-box: the box is 20 wide, so the origin at 100% is 20, as the Chromium oracle draws it.
+    [Fact]
+    public void FillBoxOfASymbol_TakesTheSizeOfTheUseElement()
+    {
+        using Image<Rgba32> image = Render(
+            "<defs><symbol id=\"s\" style=\"transform-box: fill-box; transform-origin: 100% 0; transform: scale(0.5)\">"
+            + "<rect width=\"50%\" height=\"10\" fill=\"green\"/></symbol></defs><use href=\"#s\" width=\"40\" height=\"40\"/>");
+
+        Assert.Equal(0, image[9, 2].A);
+        Assert.Equal(255, image[10, 2].A);
+        Assert.Equal(255, image[19, 2].A);
+        Assert.Equal(0, image[20, 2].A);
     }
 
     private static Image<Rgba32> Render(string content, int size = 100)
