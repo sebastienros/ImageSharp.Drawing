@@ -72,3 +72,15 @@ The computed style of an element is computed again for every box query of an anc
 ## 4. Hand-back Report
 
 As in `SVG_IMPLEMENTATION_PHASE6.md` section 7. For each attempt: the hot spot, the change, the numbers before and after with intervals and allocation, whether the output stayed equal, and the keep or revert decision with the condition of section 1 that decided it. Then the wall time of the measurement stages against the budget. The package does not commit and does not push; the main session reviews, commits, and merges.
+
+## 5. Follow-up Packages
+
+Package R4 found two things in the SVG code that it did not change (`SVG_DESIGN.md` 22.4, "Found, not changed"). On 29 November 2026 the user asked to "fix both findings as follow-up packages". They run one after the other, R5 first, because R5 changes what some documents draw and R6 must not.
+
+### 5.1 R5: `opacity: inherit` Under a Layer
+
+A group whose opacity a layer applies (`isolation: isolate`, a mask, a blend mode, a coverage clip) gives its children a style with opacity 1 (`TryBeginComposite` in `SvgResolver.Compositing.cs`), so a child with `opacity: inherit` gets 1 instead of the computed opacity of its parent. CSS says that the inherited value is the computed value of the parent. This is a correctness fix, not a performance change, so the rule of section 1 does not apply: the output of a document that uses `opacity: inherit` under such a group changes to what CSS says, and no other output changes. The expectation of the new tests comes from the CSS rule and from the same document drawn without the layer, and is checked against Chromium as rendered output.
+
+### 5.2 R6: The Style Cache for Every Document
+
+Each clipped group asks for the boxes of all its descendants, so the box queries of nested clipped groups cost the number of shapes times the depth of the groups. The style cache of R4 (D50, D51) removes most of that cost, but only documents with custom properties have one. R6 gives every document the keys and the cache, created when a box query first keeps a style, so that a document without box queries of children pays nothing measurable. The rule of section 1 applies: equal output, a clear gain on a document of nested clipped groups, no separated loss on the load of the corpus documents, memory released when the resolve returns. Measurement budget: 30 minutes.

@@ -603,6 +603,7 @@ Only text that the user typed counts. The words are quoted where they are record
 | 28 Nov 2026 | "Css feature load: keep the pulled array" | The pooled load tables stay, although the CssFeatures load is about 12% slower (19.5, 21.7). |
 | 28 Nov 2026 | "Document the choices you made that were pending for my answers and keep them." | This register. |
 | 28 Nov 2026 | "Start the performance investigations with the suggested improvements. Decide if they are with keeping (scene cache could be disaled with an option)." | Phase 7 (`SVG_IMPLEMENTATION_PHASE7.md`). The rule for keeping a change (its section 1) was written by the assistant under this instruction. |
+| 29 Nov 2026 | "fix both findings as follow-up packages" (after the report of R4) | Packages R5 (`opacity: inherit` under a layer) and R6 (the style cache for documents without custom properties), `SVG_IMPLEMENTATION_PHASE7.md` section 5. |
 
 ## Part C: Improvements Proposed and Not Built
 
