@@ -125,6 +125,20 @@ public class SvgFilterSpatialTests
     }
 
     [Theory]
+    [InlineData("<g filter=\"url(#f)\"/>")]
+    [InlineData("<rect width=\"20\" height=\"20\" fill-opacity=\"0\" filter=\"url(#f)\"/>")]
+    public void ConvolveMatrix_AddsTheBiasToATransparentInput(string element)
+    {
+        // The bias adds to every premultiplied channel of transparent black, whether the element has transparent
+        // content or no content: (0.5, 0.5, 0.5, 0.5) is white at half opacity.
+        using Image<Rgba32> image = Render(
+            $"<filter id=\"f\" {Region}><feConvolveMatrix kernelMatrix=\"0 0 0 0 1 0 0 0 0\" bias=\"0.5\"/></filter>" + element);
+
+        AssertPixel(new Rgba32(255, 255, 255, 128), image[10, 10]);
+        AssertPixel(new Rgba32(255, 255, 255, 128), image[0, 0]);
+    }
+
+    [Theory]
     [InlineData("", 255, 128)]
     [InlineData("divisor=\"0\"", 255, 255)]
     [InlineData("divisor=\"9\" bias=\"0.25\"", 255, 255)]

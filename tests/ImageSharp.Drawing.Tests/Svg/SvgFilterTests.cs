@@ -497,6 +497,19 @@ public class SvgFilterTests
     }
 
     [Fact]
+    public void Blur_WithADeviationFarBelowAPixelKeepsItsInput()
+    {
+        // The square of 1e-30 underflows to 0 in single precision; the kernel is still the identity.
+        using Image<Rgba32> image = Render(
+            "<filter id=\"f\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"20\" height=\"20\"><feGaussianBlur stdDeviation=\"1e-30\"/></filter>"
+            + "<rect x=\"5\" y=\"5\" width=\"10\" height=\"10\" fill=\"#ff0000\" filter=\"url(#f)\"/>");
+
+        AssertPixel(new Rgba32(255, 0, 0, 255), image[5, 5]);
+        AssertPixel(new Rgba32(255, 0, 0, 255), image[10, 10]);
+        Assert.Equal(0, image[4, 5].A);
+    }
+
+    [Fact]
     public void FilterRegion_ClipsTheInputOfThePrimitives()
     {
         // Filter Effects: the region is a hard clip on the input. The blur reads transparent pixels beyond the region

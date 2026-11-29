@@ -71,9 +71,7 @@ internal sealed class SvgFeDisplacementMap : SvgFilterPrimitive
     public static SvgFilterBuildResult Create(SvgFilterBuildContext context, out SvgFilterPrimitive? primitive)
     {
         primitive = null;
-        float scale = context.TryGetValue(SvgAttributeId.Scale, out SvgFilterAttributeValue value) && value.NumberCount == 1
-            ? context.GetNumbers(in value)[0]
-            : 0F;
+        float scale = context.GetNumber(SvgAttributeId.Scale, 0F);
         if (scale == 0F)
         {
             return SvgFilterBuildResult.PassThrough;

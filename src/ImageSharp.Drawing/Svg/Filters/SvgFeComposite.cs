@@ -92,10 +92,10 @@ internal sealed class SvgFeComposite : SvgFilterPrimitive
         };
 
         Vector4 k = new(
-            GetNumber(context, SvgAttributeId.K1),
-            GetNumber(context, SvgAttributeId.K2),
-            GetNumber(context, SvgAttributeId.K3),
-            GetNumber(context, SvgAttributeId.K4));
+            context.GetNumber(SvgAttributeId.K1, 0F),
+            context.GetNumber(SvgAttributeId.K2, 0F),
+            context.GetNumber(SvgAttributeId.K3, 0F),
+            context.GetNumber(SvgAttributeId.K4, 0F));
 
         ref readonly SvgFilterPrimitiveAttributes attributes = ref context.Attributes;
         primitive = new SvgFeComposite(context.GetInput(attributes.In), context.GetInput(attributes.In2), op, k);
@@ -124,15 +124,6 @@ internal sealed class SvgFeComposite : SvgFilterPrimitive
             }
         }
     }
-
-    /// <summary>
-    /// Reads a number attribute.
-    /// </summary>
-    /// <param name="context">The build context.</param>
-    /// <param name="attribute">The attribute.</param>
-    /// <returns>The number, or 0 when the attribute is missing or is not exactly one number.</returns>
-    private static float GetNumber(SvgFilterBuildContext context, SvgAttributeId attribute)
-        => context.TryGetValue(attribute, out SvgFilterAttributeValue value) && value.NumberCount == 1 ? context.GetNumbers(in value)[0] : 0F;
 
     /// <summary>
     /// Applies a Porter-Duff operator to one row.

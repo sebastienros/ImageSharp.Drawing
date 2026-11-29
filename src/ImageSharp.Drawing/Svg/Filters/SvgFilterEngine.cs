@@ -485,12 +485,19 @@ internal sealed class SvgFilterEngine
         List<SvgFilterImage> temporaries = [];
 
         // The last primitive that reads each standard input, so its image can be released after it. SourceAlpha derives
-        // from SourceGraphic, so SourceGraphic stays until the first reader of SourceAlpha has run.
+        // from SourceGraphic, so SourceGraphic stays until the first reader of SourceAlpha has run. A primitive whose
+        // area is empty does not run and reads nothing, so it does not count: otherwise SourceGraphic could be released
+        // at such a primitive and rendered a second time for a later reader of SourceAlpha.
         int lastGraphic = -1;
         int lastAlpha = -1;
         int firstAlpha = -1;
         for (int i = 0; i < primitives.Length; i++)
         {
+            if (areas[i].IsEmpty)
+            {
+                continue;
+            }
+
             foreach (int input in primitives[i].Inputs)
             {
                 lastGraphic = input == SvgFilterPrimitive.SourceGraphic ? i : lastGraphic;
@@ -551,7 +558,10 @@ internal sealed class SvgFilterEngine
                     }
 
                     temporaries.Clear();
-                    Array.Clear(inputImages);
+
+                    // Only the entries of this primitive are set. The array keeps the length of the longest input list,
+                    // so clearing all of it for every primitive would cost that length times the number of primitives.
+                    inputImages.AsSpan(0, inputs.Length).Clear();
                 }
 
                 // Release the results whose last consumer has run.
@@ -688,6 +698,13 @@ internal sealed class SvgFilterEngine
             }
         }
 
+        // An image that several inputs name (the same result in two feMergeNode elements, or in and in2) is converted
+        // once: every such input takes the same copy, so the copies of one primitive are at most its distinct inputs
+        // and not its input count, which a document chooses freely. The first pair is held in locals; a table is
+        // created only for a primitive with a second distinct image to convert.
+        SvgFilterImage? firstSource = null;
+        SvgFilterImage? firstCopy = null;
+        Dictionary<SvgFilterImage, SvgFilterImage>? copies = null;
         for (int k = 0; k < inputs.Length; k++)
         {
             SvgFilterImage input = inputs[k]!;
@@ -706,11 +723,32 @@ internal sealed class SvgFilterEngine
                 continue;
             }
 
+            if (ReferenceEquals(input, firstSource))
+            {
+                inputs[k] = firstCopy;
+                continue;
+            }
+
+            if (copies is not null && copies.TryGetValue(input, out SvgFilterImage? converted))
+            {
+                inputs[k] = converted;
+                continue;
+            }
+
             SvgFilterImage copy = new(this.Allocator, input.Area, input.ColorSpace);
+            temporaries.Add(copy);
             input.Pixels.CopyTo(copy.Pixels);
             SvgFilterColor.Convert(copy, target);
-            temporaries.Add(copy);
             inputs[k] = copy;
+            if (firstSource is null)
+            {
+                firstSource = input;
+                firstCopy = copy;
+            }
+            else
+            {
+                (copies ??= new Dictionary<SvgFilterImage, SvgFilterImage>(ReferenceEqualityComparer.Instance)).Add(input, copy);
+            }
         }
 
         return target;
@@ -850,15 +888,23 @@ internal sealed class SvgFilterEngine
             {
                 engine.graph = graphs[g];
                 SvgFilterImage? source = result;
-                result = engine.Execute(
-                    g == 0 ? this.node.Content : null,
-                    source,
-                    this.regions[g],
-                    this.areas[g],
-                    this.subregions[g],
-                    this.sourceAreas[g]);
+                try
+                {
+                    result = engine.Execute(
+                        g == 0 ? this.node.Content : null,
+                        source,
+                        this.regions[g],
+                        this.areas[g],
+                        this.subregions[g],
+                        this.sourceAreas[g]);
+                }
+                finally
+                {
+                    // Also when the filter throws (a limit of a nested draw, for example): the pooled buffer of the
+                    // result of the filter before returns to the allocator.
+                    source?.Dispose();
+                }
 
-                source?.Dispose();
                 if (result is not null)
                 {
                     SvgFilterColor.Convert(result, SvgColorInterpolation.SRgb);

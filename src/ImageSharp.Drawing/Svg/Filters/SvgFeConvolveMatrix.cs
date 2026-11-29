@@ -171,7 +171,7 @@ internal sealed class SvgFeConvolveMatrix : SvgFilterPrimitive
         }
 
         ReadOnlySpan<float> kernel = context.GetNumbers(in matrix);
-        float divisor = GetNumber(context, SvgAttributeId.Divisor, 0F);
+        float divisor = context.GetNumber(SvgAttributeId.Divisor, 0F);
         if (divisor == 0F)
         {
             // The entries are decimal numbers stored as floats, so a kernel such as eight times 0.1 and one -0.8 sums to
@@ -215,7 +215,7 @@ internal sealed class SvgFeConvolveMatrix : SvgFilterPrimitive
             targetX,
             targetY,
             weights,
-            GetNumber(context, SvgAttributeId.Bias, 0F),
+            context.GetNumber(SvgAttributeId.Bias, 0F),
             edgeMode,
             preserveAlpha);
         return SvgFilterBuildResult.Created;
@@ -241,8 +241,11 @@ internal sealed class SvgFeConvolveMatrix : SvgFilterPrimitive
     /// <inheritdoc/>
     public override void Render(in SvgFilterRenderContext context, ReadOnlySpan<SvgFilterImage> inputs, SvgFilterImage output)
     {
+        // A transparent input convolves to transparent black, and the bias is added to that: only without a bias is the
+        // result of an input without pixels transparent. An empty image reads as transparent black below, so it gives
+        // what an input with transparent pixels gives.
         SvgFilterImage input = inputs[0];
-        if (input.IsEmpty)
+        if (input.IsEmpty && this.bias == 0F)
         {
             return;
         }
@@ -354,16 +357,6 @@ internal sealed class SvgFeConvolveMatrix : SvgFilterPrimitive
 
         return order / 2;
     }
-
-    /// <summary>
-    /// Reads a number attribute.
-    /// </summary>
-    /// <param name="context">The build context.</param>
-    /// <param name="attribute">The attribute.</param>
-    /// <param name="initial">The value when the attribute is missing or not exactly one number.</param>
-    /// <returns>The number.</returns>
-    private static float GetNumber(SvgFilterBuildContext context, SvgAttributeId attribute, float initial)
-        => context.TryGetValue(attribute, out SvgFilterAttributeValue value) && value.NumberCount == 1 ? context.GetNumbers(in value)[0] : initial;
 
     /// <summary>
     /// Maps a coordinate of the extended image to the input through the edge mode.

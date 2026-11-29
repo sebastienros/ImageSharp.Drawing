@@ -116,8 +116,8 @@ internal sealed class SvgLightSource
         {
             // Filter Effects: L = (cos(azimuth) cos(elevation), sin(azimuth) cos(elevation), sin(elevation)), with the
             // angles in degrees. The angles are reduced in double precision so that large values keep their meaning.
-            double azimuth = GetNumber(context, light, SvgAttributeId.Azimuth) * (Math.PI / 180D);
-            double elevation = GetNumber(context, light, SvgAttributeId.Elevation) * (Math.PI / 180D);
+            double azimuth = context.GetNumber(light, SvgAttributeId.Azimuth, 0F) * (Math.PI / 180D);
+            double elevation = context.GetNumber(light, SvgAttributeId.Elevation, 0F) * (Math.PI / 180D);
             Vector3 direction = new(
                 (float)(Math.Cos(azimuth) * Math.Cos(elevation)),
                 (float)(Math.Sin(azimuth) * Math.Cos(elevation)),
@@ -136,7 +136,7 @@ internal sealed class SvgLightSource
         float length = axis.Length();
         axis = length > 0F && float.IsFinite(length) ? axis / length : Vector3.Zero;
 
-        float exponent = GetNumber(context, light, SvgAttributeId.SpecularExponent, 1F);
+        float exponent = context.GetNumber(light, SvgAttributeId.SpecularExponent, 1F);
         if (!(exponent > 0F))
         {
             exponent = 1F;
@@ -252,8 +252,8 @@ internal sealed class SvgLightSource
     /// <returns>The position in user space.</returns>
     private static Vector3 GetPoint(SvgFilterBuildContext context, int light, SvgAttributeId x, SvgAttributeId y, SvgAttributeId z)
     {
-        Vector2 point = context.ToUserPoint(GetNumber(context, light, x), GetNumber(context, light, y));
-        float depth = GetNumber(context, light, z);
+        Vector2 point = context.ToUserPoint(context.GetNumber(light, x, 0F), context.GetNumber(light, y, 0F));
+        float depth = context.GetNumber(light, z, 0F);
         if (context.PrimitiveUnits == SvgCoordinateUnits.ObjectBoundingBox)
         {
             RectangleF box = context.BoundingBox!.Value;
@@ -262,17 +262,4 @@ internal sealed class SvgLightSource
 
         return new Vector3(point, depth);
     }
-
-    /// <summary>
-    /// Reads a number attribute of a light source element.
-    /// </summary>
-    /// <param name="context">The build context.</param>
-    /// <param name="light">The light source element.</param>
-    /// <param name="attribute">The attribute.</param>
-    /// <param name="initial">The value of a missing or invalid attribute.</param>
-    /// <returns>The number.</returns>
-    private static float GetNumber(SvgFilterBuildContext context, int light, SvgAttributeId attribute, float initial = 0F)
-        => context.TryGetValue(light, attribute, out SvgFilterAttributeValue value) && value.NumberCount == 1
-            ? context.GetNumbers(in value)[0]
-            : initial;
 }

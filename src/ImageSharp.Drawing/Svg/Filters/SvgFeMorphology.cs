@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Drawing.Svg;
@@ -38,6 +39,14 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// extremum of two of those values. The cost per pixel is three comparisons for any radius. The vertical pass works on
 /// whole rows of bytes, so it uses the vectorized byte minimum and maximum of <see cref="Vector{T}"/>.
 /// </para>
+/// <para>
+/// Threads and memory. The rows of the horizontal pass and the columns of the vertical pass are independent, so each
+/// pass runs in bands on up to the configured number of threads (<see cref="SvgFilterEngine.ForEachBand"/>). The engine
+/// does not split the output into bands of rows for this primitive: every band would run the horizontal pass over its
+/// own rows widened by the vertical radius, so a radius near the image height would repeat the whole pass, and its
+/// scratch memory, once per band. The intermediate image and the running extrema of the vertical pass have at most as
+/// many pixels each as the larger of the input and the output; a wider output runs in chunks of columns.
+/// </para>
 /// </remarks>
 internal sealed class SvgFeMorphology : SvgFilterPrimitive
 {
@@ -56,6 +65,10 @@ internal sealed class SvgFeMorphology : SvgFilterPrimitive
         this.radius = radius;
         this.dilate = dilate;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>The primitive splits its own passes over threads.</remarks>
+    public override bool CanRenderInBands => false;
 
     /// <inheritdoc/>
     /// <remarks>Each channel of the output is the minimum or maximum of the same channel of input pixels.</remarks>
@@ -120,25 +133,46 @@ internal sealed class SvgFeMorphology : SvgFilterPrimitive
             return;
         }
 
-        int width = area.Width;
-        using SvgFilterImage intermediate = new(context.Allocator, Rectangle.FromLTRB(area.Left, top, area.Right, bottom), output.ColorSpace);
-        using (IMemoryOwner<Rgba32> lines = context.Allocator.Allocate<Rgba32>(source.Width * 2))
-        {
-            Span<Rgba32> forward = lines.Memory.Span[..source.Width];
-            Span<Rgba32> backward = lines.Memory.Span.Slice(source.Width, source.Width);
-            for (int y = top; y < bottom; y++)
-            {
-                this.FilterRow(input.GetRow(y), source.Left, area.Left, rx, intermediate.GetRow(y), forward, backward);
-            }
-        }
-
-        // Vertical pass over whole rows. The intermediate rows are the input rows that the windows can reach, so a window
-        // that leaves them leaves the input.
+        // The intermediate image holds the output columns over the input rows that the vertical pass reads. A wide and
+        // low output that reads a narrow and tall input would need the width of the one times the height of the other,
+        // far more pixels than either image, which the pixel limit of the engine bounds. So the output is computed in
+        // chunks of columns whose intermediate image has at most as many pixels as the larger of the two images (or
+        // one column). The extremum of a pixel does not depend on the chunk. An output that is not wider than its
+        // input is one chunk.
         int rows = bottom - top;
-        using IMemoryOwner<Rgba32> blocks = context.Allocator.Allocate<Rgba32>(rows * width * 2);
-        Span<Rgba32> forwardRows = blocks.Memory.Span[..(rows * width)];
-        Span<Rgba32> backwardRows = blocks.Memory.Span.Slice(rows * width, rows * width);
-        this.FilterColumns(intermediate, area, ry, forwardRows, backwardRows, output);
+        long budget = Math.Max((long)area.Width * area.Height, (long)source.Width * source.Height);
+        long columns = budget / rows;
+        int chunkWidth = columns >= area.Width ? area.Width : (int)Math.Max(columns, 1);
+
+        // The lambdas cannot capture the in parameter: they get what they need of it.
+        Configuration configuration = context.Configuration;
+        MemoryAllocator allocator = context.Allocator;
+        for (int chunkLeft = area.Left; chunkLeft < area.Right; chunkLeft += chunkWidth)
+        {
+            int width = Math.Min(chunkWidth, area.Right - chunkLeft);
+            using SvgFilterImage intermediate = new(allocator, new Rectangle(chunkLeft, top, width, rows), output.ColorSpace);
+
+            // Horizontal pass: input rows into the intermediate image. A band holds the running extrema of one row.
+            SvgFilterEngine.ForEachBand(configuration, rows, Math.Max(source.Width, width), (first, last) =>
+            {
+                using IMemoryOwner<Rgba32> lines = allocator.Allocate<Rgba32>(source.Width * 2);
+                Span<Rgba32> forward = lines.Memory.Span[..source.Width];
+                Span<Rgba32> backward = lines.Memory.Span.Slice(source.Width, source.Width);
+                for (int y = top + first; y < top + last; y++)
+                {
+                    this.FilterRow(input.GetRow(y), source.Left, chunkLeft, rx, intermediate.GetRow(y), forward, backward);
+                }
+            });
+
+            // Vertical pass over the rows, in bands of columns. The intermediate rows are the input rows that the windows
+            // can reach, so a window that leaves them leaves the input. The bands share the running extrema: each band
+            // writes only its own columns of them.
+            using IMemoryOwner<Rgba32> blocks = allocator.Allocate<Rgba32>(rows * width * 2);
+            Memory<Rgba32> forwardRows = blocks.Memory[..(rows * width)];
+            Memory<Rgba32> backwardRows = blocks.Memory.Slice(rows * width, rows * width);
+            SvgFilterEngine.ForEachBand(configuration, width, rows, (first, last) =>
+                this.FilterColumns(intermediate, area, ry, forwardRows.Span, backwardRows.Span, output, first, last));
+        }
     }
 
     /// <summary>
@@ -257,43 +291,66 @@ internal sealed class SvgFeMorphology : SvgFilterPrimitive
     }
 
     /// <summary>
-    /// Runs the vertical pass: for each output row, the extremum over the rows of its window in the intermediate image.
+    /// Runs the vertical pass over a range of columns: for each output row, the extremum over the rows of its window in
+    /// the intermediate image.
     /// </summary>
-    /// <param name="intermediate">The result of the horizontal pass; its columns are the output columns.</param>
+    /// <param name="intermediate">The result of the horizontal pass for a chunk of the columns of the output.</param>
     /// <param name="area">The output area.</param>
     /// <param name="ry">The vertical radius in pixels.</param>
-    /// <param name="forward">Scratch for the forward extrema of every intermediate row.</param>
-    /// <param name="backward">Scratch for the backward extrema of every intermediate row.</param>
+    /// <param name="forward">Scratch for the forward extrema of every intermediate row; only the columns of the range are written.</param>
+    /// <param name="backward">Scratch for the backward extrema of every intermediate row; only the columns of the range are written.</param>
     /// <param name="output">The output image.</param>
-    private void FilterColumns(SvgFilterImage intermediate, Rectangle area, int ry, Span<Rgba32> forward, Span<Rgba32> backward, SvgFilterImage output)
+    /// <param name="first">The first column of the range, counted from the first column of the chunk.</param>
+    /// <param name="last">The column after the last one.</param>
+    private void FilterColumns(
+        SvgFilterImage intermediate,
+        Rectangle area,
+        int ry,
+        Span<Rgba32> forward,
+        Span<Rgba32> backward,
+        SvgFilterImage output,
+        int first,
+        int last)
     {
         Rectangle rows = intermediate.Area;
-        int width = area.Width;
         int count = rows.Height;
         int window = (2 * ry) + 1;
 
-        // The running extrema of the algorithm over whole rows: row r of forward is the extremum of the rows from its
-        // block start to r. The operations are per byte, so they run on vectors of bytes over the row.
+        // The running extrema of the algorithm over rows: row r of forward is the extremum of the rows from its block
+        // start to r. The operations are per byte, so they run on vectors of bytes over the columns of the range, which
+        // are length bytes from byte offset in each row.
         Span<byte> pixels = MemoryMarshal.AsBytes(intermediate.Pixels);
         Span<byte> forwardBytes = MemoryMarshal.AsBytes(forward);
         Span<byte> backwardBytes = MemoryMarshal.AsBytes(backward);
-        int stride = width * 4;
+        int stride = rows.Width * 4;
+        int offset = first * 4;
+        int length = (last - first) * 4;
         for (int start = 0; start < count; start += window)
         {
             int end = Math.Min(start + window, count);
-            pixels.Slice(start * stride, stride).CopyTo(forwardBytes.Slice(start * stride, stride));
+            pixels.Slice((start * stride) + offset, length).CopyTo(forwardBytes.Slice((start * stride) + offset, length));
             for (int r = start + 1; r < end; r++)
             {
-                Combine(forwardBytes.Slice((r - 1) * stride, stride), pixels.Slice(r * stride, stride), forwardBytes.Slice(r * stride, stride), this.dilate);
+                Combine(
+                    forwardBytes.Slice(((r - 1) * stride) + offset, length),
+                    pixels.Slice((r * stride) + offset, length),
+                    forwardBytes.Slice((r * stride) + offset, length),
+                    this.dilate);
             }
 
-            pixels.Slice((end - 1) * stride, stride).CopyTo(backwardBytes.Slice((end - 1) * stride, stride));
+            pixels.Slice(((end - 1) * stride) + offset, length).CopyTo(backwardBytes.Slice(((end - 1) * stride) + offset, length));
             for (int r = end - 2; r >= start; r--)
             {
-                Combine(backwardBytes.Slice((r + 1) * stride, stride), pixels.Slice(r * stride, stride), backwardBytes.Slice(r * stride, stride), this.dilate);
+                Combine(
+                    backwardBytes.Slice(((r + 1) * stride) + offset, length),
+                    pixels.Slice((r * stride) + offset, length),
+                    backwardBytes.Slice((r * stride) + offset, length),
+                    this.dilate);
             }
         }
 
+        // The column of the output that holds the first column of the range.
+        int outputColumn = rows.Left - area.Left + first;
         for (int y = area.Top; y < area.Bottom; y++)
         {
             int lo = y - ry - rows.Top;
@@ -313,21 +370,21 @@ internal sealed class SvgFeMorphology : SvgFilterPrimitive
                 }
             }
 
-            Span<byte> destination = MemoryMarshal.AsBytes(output.GetRow(y));
+            Span<byte> destination = MemoryMarshal.AsBytes(output.GetRow(y).Slice(outputColumn, last - first));
             int block = lo / window;
             if (block != hi / window)
             {
                 // The window spans the end of one block and the start of the next.
-                Combine(backwardBytes.Slice(lo * stride, stride), forwardBytes.Slice(hi * stride, stride), destination, this.dilate);
+                Combine(backwardBytes.Slice((lo * stride) + offset, length), forwardBytes.Slice((hi * stride) + offset, length), destination, this.dilate);
             }
             else if (lo == block * window)
             {
-                forwardBytes.Slice(hi * stride, stride).CopyTo(destination);
+                forwardBytes.Slice((hi * stride) + offset, length).CopyTo(destination);
             }
             else
             {
                 // A window clipped by the last row ends where the last block ends.
-                backwardBytes.Slice(lo * stride, stride).CopyTo(destination);
+                backwardBytes.Slice((lo * stride) + offset, length).CopyTo(destination);
             }
         }
     }

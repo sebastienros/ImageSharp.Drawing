@@ -153,8 +153,9 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
         for (int i = 0; i < TableSize; i++)
         {
             // C in [k/n, (k+1)/n); C = 1 takes the last value. The level i covers C = i / 255 exactly, and k is computed
-            // in integers so that a level on a boundary, such as 85 of 255 for n = 3, falls in the upper interval.
-            int k = Math.Min(i * n / (TableSize - 1), n - 1);
+            // in integers so that a level on a boundary, such as 85 of 255 for n = 3, falls in the upper interval. The
+            // product runs in 64 bits: a list of more than 8.4 million values would overflow 32 bits at level 255.
+            int k = (int)Math.Min((long)i * n / (TableSize - 1), n - 1);
             table[i] = Math.Clamp(values[k], 0F, 1F);
         }
 
@@ -255,33 +256,20 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
 
             case "linear":
                 return CreateLinear(
-                    GetNumber(context, element, SvgAttributeId.Slope, 1F),
-                    GetNumber(context, element, SvgAttributeId.Intercept, 0F));
+                    context.GetNumber(element, SvgAttributeId.Slope, 1F),
+                    context.GetNumber(element, SvgAttributeId.Intercept, 0F));
 
             case "gamma":
                 return CreateGamma(
-                    GetNumber(context, element, SvgAttributeId.Amplitude, 1F),
-                    GetNumber(context, element, SvgAttributeId.Exponent, 1F),
-                    GetNumber(context, element, SvgAttributeId.Offset, 0F));
+                    context.GetNumber(element, SvgAttributeId.Amplitude, 1F),
+                    context.GetNumber(element, SvgAttributeId.Exponent, 1F),
+                    context.GetNumber(element, SvgAttributeId.Offset, 0F));
 
             default:
                 // identity, and a missing or invalid type, which takes the initial value.
                 return null;
         }
     }
-
-    /// <summary>
-    /// Reads a number attribute of a transfer function element.
-    /// </summary>
-    /// <param name="context">The build context.</param>
-    /// <param name="element">The element.</param>
-    /// <param name="attribute">The attribute.</param>
-    /// <param name="initial">The initial value, for a missing value or one that is not exactly one number.</param>
-    /// <returns>The number.</returns>
-    private static float GetNumber(SvgFilterBuildContext context, int element, SvgAttributeId attribute, float initial)
-        => context.TryGetValue(element, attribute, out SvgFilterAttributeValue value) && value.NumberCount == 1
-            ? context.GetNumbers(in value)[0]
-            : initial;
 
     /// <summary>
     /// Looks a channel up in a table with linear interpolation between the two nearest entries.

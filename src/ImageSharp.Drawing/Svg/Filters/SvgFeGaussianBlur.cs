@@ -30,7 +30,8 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// </para>
 /// <para>
 /// A standard deviation is limited to <see cref="MaxDeviation"/> filter pixels, which bounds the reach and the scratch
-/// memory: at that size a Gaussian spreads an image of the largest allowed side to almost nothing.
+/// memory: at that size a Gaussian spreads an image of the largest allowed side to almost nothing. The image between
+/// the two passes has at most as many pixels as the larger of the input and the output (see <see cref="Blur"/>).
 /// </para>
 /// </remarks>
 internal sealed class SvgFeGaussianBlur : SvgFilterPrimitive
@@ -156,56 +157,75 @@ internal sealed class SvgFeGaussianBlur : SvgFilterPrimitive
             return;
         }
 
-        // The horizontal line spans the output columns widened by the reach, limited to where data can be: the input
-        // columns widened by the reach, because each pass spreads data by at most its own reach. It always holds the
-        // output columns, which can lie beyond the data. The vertical line spans the rows in the same way.
-        int lineLeft = Math.Min(area.Left, Math.Max(area.Left - reachX, source.Left - reachX));
-        int lineRight = Math.Max(area.Right, Math.Min(area.Right + reachX, source.Right + reachX));
+        // The vertical line spans the output rows widened by the reach, limited to where data can be: the intermediate
+        // rows widened by the reach, because each pass spreads data by at most its own reach. It always holds the output
+        // rows, which can lie beyond the data.
+        int rows = bottom - top;
         int columnTop = Math.Min(area.Top, Math.Max(area.Top - reachY, top - reachY));
         int columnBottom = Math.Max(area.Bottom, Math.Min(area.Bottom + reachY, bottom + reachY));
-        int lineLength = lineRight - lineLeft;
         int columnLength = columnBottom - columnTop;
         MemoryAllocator allocator = configuration.MemoryAllocator;
-        using SvgFilterImage intermediate = new(allocator, Rectangle.FromLTRB(area.Left, top, area.Right, bottom), output.ColorSpace);
 
-        // Horizontal pass: input rows into the intermediate image. A band holds one line and its scratch line.
-        SvgFilterEngine.ForEachBand(configuration, bottom - top, lineLength, (first, last) =>
+        // The intermediate image holds the output columns over the input rows that the vertical pass reads. A wide and
+        // low output that reads a narrow and tall input would need the width of the one times the height of the other,
+        // far more pixels than either image, which the pixel limit of the engine bounds. So the output is blurred in
+        // chunks of columns whose intermediate image has at most as many pixels as the larger of the two images (or
+        // one strip of columns). A pixel of a chunk has the value it has in one pass over all columns, because the line
+        // of the chunk holds every input pixel within its reach. An output that is not wider than its input, which is
+        // every blur of a result with the same subregion, is one chunk.
+        long budget = Math.Max((long)area.Width * area.Height, (long)source.Width * source.Height);
+        long columns = budget / rows;
+        int chunkWidth = columns >= area.Width ? area.Width : (int)Math.Max(columns / StripWidth * StripWidth, StripWidth);
+        for (int chunkLeft = area.Left; chunkLeft < area.Right; chunkLeft += chunkWidth)
         {
-            using IMemoryOwner<Rgba32> lines = allocator.Allocate<Rgba32>(lineLength * 2);
-            Span<Rgba32> line = lines.Memory.Span[..lineLength];
-            Span<Rgba32> scratch = lines.Memory.Span.Slice(lineLength, lineLength);
-            int offset = area.Left - lineLeft;
-            for (int y = top + first; y < top + last; y++)
+            // The horizontal line spans the columns of the chunk widened by the reach, limited to where data can be:
+            // the input columns widened by the reach. It always holds the columns of the chunk.
+            int chunkRight = Math.Min(chunkLeft + chunkWidth, area.Right);
+            int lineLeft = Math.Min(chunkLeft, Math.Max(chunkLeft - reachX, source.Left - reachX));
+            int lineRight = Math.Max(chunkRight, Math.Min(chunkRight + reachX, source.Right + reachX));
+            int lineLength = lineRight - lineLeft;
+            using SvgFilterImage intermediate = new(allocator, Rectangle.FromLTRB(chunkLeft, top, chunkRight, bottom), output.ColorSpace);
+
+            // Horizontal pass: input rows into the intermediate image. A band holds one line and its scratch line.
+            SvgFilterEngine.ForEachBand(configuration, rows, lineLength, (first, last) =>
             {
-                input.CopyRow(y, lineLeft, line);
-                Span<Rgba32> blurred = horizontal.Apply(line, scratch, alphaOnly);
-                blurred.Slice(offset, area.Width).CopyTo(intermediate.GetRow(y));
-            }
-        });
+                using IMemoryOwner<Rgba32> lines = allocator.Allocate<Rgba32>(lineLength * 2);
+                Span<Rgba32> line = lines.Memory.Span[..lineLength];
+                Span<Rgba32> scratch = lines.Memory.Span.Slice(lineLength, lineLength);
+                int offset = chunkLeft - lineLeft;
+                for (int y = top + first; y < top + last; y++)
+                {
+                    input.CopyRow(y, lineLeft, line);
+                    Span<Rgba32> blurred = horizontal.Apply(line, scratch, alphaOnly);
+                    blurred.Slice(offset, chunkRight - chunkLeft).CopyTo(intermediate.GetRow(y));
+                }
+            });
 
-        // Vertical pass: intermediate columns into the output image. Reading one column at a time would touch one pixel
-        // per row, a cache line each. A strip of 16 columns reads 64 contiguous bytes per row instead: the strip is
-        // copied into one line per column (a blocked transpose), each line is blurred as a row is, and the results are
-        // copied back a row of the strip at a time. The rows above and below the intermediate image are transparent.
-        int strips = (area.Width + StripWidth - 1) / StripWidth;
-        SvgFilterEngine.ForEachBand(configuration, strips, (long)columnLength * StripWidth, (first, last) =>
-        {
-            using IMemoryOwner<Rgba32> lines = allocator.Allocate<Rgba32>(columnLength * 2 * StripWidth);
-            VerticalStrips(intermediate, output, vertical, alphaOnly, lines.Memory.Span, columnTop, columnLength, first, last);
-        });
+            // Vertical pass: intermediate columns into the output image. Reading one column at a time would touch one
+            // pixel per row, a cache line each. A strip of 16 columns reads 64 contiguous bytes per row instead: the
+            // strip is copied into one line per column (a blocked transpose), each line is blurred as a row is, and the
+            // results are copied back a row of the strip at a time. The rows above and below the intermediate image are
+            // transparent.
+            int strips = (chunkRight - chunkLeft + StripWidth - 1) / StripWidth;
+            SvgFilterEngine.ForEachBand(configuration, strips, (long)columnLength * StripWidth, (first, last) =>
+            {
+                using IMemoryOwner<Rgba32> lines = allocator.Allocate<Rgba32>(columnLength * 2 * StripWidth);
+                VerticalStrips(intermediate, output, vertical, alphaOnly, lines.Memory.Span, columnTop, columnLength, first, last);
+            });
+        }
     }
 
     /// <summary>
     /// Runs the vertical pass of a blur over a range of column strips.
     /// </summary>
-    /// <param name="intermediate">The result of the horizontal pass, with the columns of the output.</param>
+    /// <param name="intermediate">The result of the horizontal pass for a chunk of the columns of the output.</param>
     /// <param name="output">The output image.</param>
     /// <param name="vertical">The vertical passes.</param>
     /// <param name="alphaOnly">Whether the color channels of the input are all 0, so the passes compute the alpha channel only.</param>
     /// <param name="buffer">Scratch memory of <c>2 * StripWidth</c> lines of <paramref name="length"/> pixels: each column of a strip uses a line and its scratch line.</param>
     /// <param name="columnTop">The first row of the lines in filter space.</param>
     /// <param name="length">The length of the lines.</param>
-    /// <param name="first">The first strip.</param>
+    /// <param name="first">The first strip of the chunk.</param>
     /// <param name="last">The strip after the last one.</param>
     private static void VerticalStrips(
         SvgFilterImage intermediate,
@@ -219,16 +239,21 @@ internal sealed class SvgFeGaussianBlur : SvgFilterPrimitive
         int last)
     {
         Rectangle area = output.Area;
-        int top = intermediate.Area.Top;
-        int bottom = intermediate.Area.Bottom;
+        Rectangle chunk = intermediate.Area;
+        int top = chunk.Top;
+        int bottom = chunk.Bottom;
         int width = area.Width;
+        int chunkWidth = chunk.Width;
+
+        // The column of the output that holds the first column of the chunk.
+        int chunkOffset = chunk.Left - area.Left;
         ReadOnlySpan<Rgba32> rows = intermediate.Pixels;
         Span<Rgba32> target = output.Pixels;
         Span<int> results = stackalloc int[StripWidth];
         for (int strip = first; strip < last; strip++)
         {
             int x0 = strip * StripWidth;
-            int count = Math.Min(StripWidth, width - x0);
+            int count = Math.Min(StripWidth, chunkWidth - x0);
             for (int k = 0; k < count; k++)
             {
                 Span<Rgba32> column = buffer.Slice(2 * k * length, length);
@@ -238,7 +263,7 @@ internal sealed class SvgFeGaussianBlur : SvgFilterPrimitive
 
             for (int y = top; y < bottom; y++)
             {
-                ReadOnlySpan<Rgba32> row = rows.Slice(((y - top) * width) + x0, count);
+                ReadOnlySpan<Rgba32> row = rows.Slice(((y - top) * chunkWidth) + x0, count);
                 int index = y - columnTop;
                 for (int k = 0; k < count; k++)
                 {
@@ -257,7 +282,7 @@ internal sealed class SvgFeGaussianBlur : SvgFilterPrimitive
 
             for (int y = area.Top; y < area.Bottom; y++)
             {
-                Span<Rgba32> row = target.Slice(((y - area.Top) * width) + x0, count);
+                Span<Rgba32> row = target.Slice(((y - area.Top) * width) + chunkOffset + x0, count);
                 int index = y - columnTop;
                 for (int k = 0; k < count; k++)
                 {
@@ -292,7 +317,10 @@ internal sealed class SvgFeGaussianBlur : SvgFilterPrimitive
         float sum = 0F;
         for (int i = -radius; i <= radius; i++)
         {
-            float weight = MathF.Exp(-(i * i) / (2F * deviation * deviation));
+            // The center weight is exp(0) = 1. It is not computed: the square of a deviation below about 1e-23
+            // underflows to 0, and 0 / 0 would make the weight, and with it every weight, not a number, which blurs
+            // the image to nothing. The other weights are then exp of negative infinity, 0: the kernel is the identity.
+            float weight = i == 0 ? 1F : MathF.Exp(-(i * i) / (2F * deviation * deviation));
             kernel[i + radius] = weight;
             sum += weight;
         }

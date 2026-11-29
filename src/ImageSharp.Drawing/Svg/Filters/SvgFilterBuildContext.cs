@@ -129,6 +129,32 @@ internal sealed class SvgFilterBuildContext
     public ReadOnlySpan<float> GetNumbers(in SvgFilterAttributeValue value) => this.Tree.GetFilterNumbers(in value);
 
     /// <summary>
+    /// Reads an attribute of the primitive element that holds one number.
+    /// </summary>
+    /// <param name="attribute">The attribute.</param>
+    /// <param name="initial">The initial value of the attribute.</param>
+    /// <returns>
+    /// The number, or <paramref name="initial"/> when the attribute is missing or is not exactly one number, such as a
+    /// percentage, a number with a unit, or a list.
+    /// </returns>
+    public float GetNumber(SvgAttributeId attribute, float initial) => this.GetNumber(this.Element, attribute, initial);
+
+    /// <summary>
+    /// Reads an attribute of another element, such as a child of the primitive, that holds one number.
+    /// </summary>
+    /// <param name="element">The element index.</param>
+    /// <param name="attribute">The attribute.</param>
+    /// <param name="initial">The initial value of the attribute.</param>
+    /// <returns>
+    /// The number, or <paramref name="initial"/> when the attribute is missing or is not exactly one number, such as a
+    /// percentage, a number with a unit, or a list.
+    /// </returns>
+    public float GetNumber(int element, SvgAttributeId attribute, float initial)
+        => this.Tree.TryGetFilterValue(element, attribute, out SvgFilterAttributeValue value) && value.NumberCount == 1
+            ? this.Tree.GetFilterNumbers(in value)[0]
+            : initial;
+
+    /// <summary>
     /// Resolves an input name (<c>in</c>, <c>in2</c>, or the <c>in</c> of an <c>feMergeNode</c>) to an input index.
     /// </summary>
     /// <remarks>

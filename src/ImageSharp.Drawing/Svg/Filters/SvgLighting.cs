@@ -57,19 +57,6 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 internal static class SvgLighting
 {
     /// <summary>
-    /// Reads a number attribute of the lighting primitive. A missing value, a value that is not a single number, and a
-    /// value that is not finite take the initial value, as Chromium does.
-    /// </summary>
-    /// <param name="context">The build context, moved to the primitive.</param>
-    /// <param name="attribute">The attribute.</param>
-    /// <param name="initial">The initial value.</param>
-    /// <returns>The number.</returns>
-    public static float GetNumber(SvgFilterBuildContext context, SvgAttributeId attribute, float initial)
-        => context.TryGetValue(attribute, out SvgFilterAttributeValue value) && value.NumberCount == 1
-            ? context.GetNumbers(in value)[0]
-            : initial;
-
-    /// <summary>
     /// Returns the area of the input that a lighting primitive reads for an output area: one pixel around it, for the
     /// 3 x 3 normal kernels.
     /// </summary>

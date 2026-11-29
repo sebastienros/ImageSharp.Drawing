@@ -69,8 +69,8 @@ internal sealed class SvgFeDropShadow : SvgFilterPrimitive
     /// <returns><see cref="SvgFilterBuildResult.Created"/>.</returns>
     public static SvgFilterBuildResult Create(SvgFilterBuildContext context, out SvgFilterPrimitive? primitive)
     {
-        float dx = GetNumber(context, SvgAttributeId.Dx);
-        float dy = GetNumber(context, SvgAttributeId.Dy);
+        float dx = context.GetNumber(SvgAttributeId.Dx, InitialValue);
+        float dy = context.GetNumber(SvgAttributeId.Dy, InitialValue);
         Vector2 deviation = new(InitialValue);
         if (context.TryGetValue(SvgAttributeId.StdDeviation, out SvgFilterAttributeValue value) && value.NumberCount is 1 or 2)
         {
@@ -172,13 +172,4 @@ internal sealed class SvgFeDropShadow : SvgFilterPrimitive
             SvgFeMerge.SourceOver(source, output.GetRow(y).Slice(overlap.Left - area.Left, overlap.Width));
         }
     }
-
-    /// <summary>
-    /// Reads <c>dx</c> or <c>dy</c>.
-    /// </summary>
-    /// <param name="context">The build context.</param>
-    /// <param name="attribute">The attribute.</param>
-    /// <returns>The number, or the initial value 2 when the attribute is missing or is not exactly one number.</returns>
-    private static float GetNumber(SvgFilterBuildContext context, SvgAttributeId attribute)
-        => context.TryGetValue(attribute, out SvgFilterAttributeValue value) && value.NumberCount == 1 ? context.GetNumbers(in value)[0] : InitialValue;
 }

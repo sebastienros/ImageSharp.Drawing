@@ -215,6 +215,121 @@ public class SvgFilterHostileDocumentTests
         SvgGrowth.AssertLinear(small, large, 10);
     }
 
+    [Fact]
+    public void LongMergeBeforeManyPrimitives_CostsLinearTime()
+    {
+        // The engine keeps one array for the inputs of the primitive that runs, as long as the longest input list. Each
+        // primitive after a long feMerge must not pay for that length again.
+        static string Document(int count)
+        {
+            StringBuilder svg = new(SvgOpen + "<filter id=\"f\"><feMerge>");
+            _ = svg.Insert(svg.Length, "<feMergeNode in=\"SourceGraphic\"/>", count).Append("</feMerge>");
+            return svg.Insert(svg.Length, "<feOffset/>", count).Append("</filter>").Append(Square).Append("</svg>").ToString();
+        }
+
+        TimeSpan small = this.MeasureWarm("20,000 merge nodes and 20,000 primitives", () => Draw(Document(20_000), 20));
+        TimeSpan large = this.Measure("200,000 merge nodes and 200,000 primitives", () => Draw(Document(200_000), 20));
+        SvgGrowth.AssertLinear(small, large, 10);
+    }
+
+    [Fact]
+    public void HugeTransferTable_LoadsAndDraws()
+    {
+        // More than 2^31 / 255 values: the index of a value is a product that does not fit in 32 bits.
+        StringBuilder svg = new(SvgOpen + "<filter id=\"f\" color-interpolation-filters=\"sRGB\"><feComponentTransfer><feFuncG type=\"discrete\" tableValues=\"0");
+        _ = svg.Insert(svg.Length, " 1", 8_500_000).Append("\"/></feComponentTransfer></filter>").Append(Square).Append("</svg>");
+
+        // The green of the square, 119 of 255, falls on a value of 1.
+        Assert.Equal(new Rgba32(31, 255, 180, 255), Draw(svg.ToString(), 100));
+    }
+
+    [Theory]
+    [InlineData("<feGaussianBlur in=\"a\" stdDeviation=\"0 5000\" x=\"0\" y=\"0\" width=\"4000\" height=\"200\"/>")]
+    [InlineData("<feMorphology in=\"a\" operator=\"dilate\" radius=\"4000 8000\" x=\"0\" y=\"0\" width=\"4000\" height=\"200\"/>")]
+    public void WideOutputOfATallInput_AllocatesNoBufferFarAboveThePixelLimit(string primitive)
+    {
+        // The output is 4000 by 200 pixels and its input, a flood one pixel wide, 1 by 16000: each is below the limit
+        // of 1,000,000 pixels, and the width of the one times the height of the other is 64 times the limit. The image
+        // between the two passes of the primitive must not have that size.
+        const int Limit = 1_000_000;
+        string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4000\" height=\"200\">"
+            + "<filter id=\"f\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"-20000\" width=\"4000\" height=\"40000\">"
+            + "<feFlood flood-color=\"red\" x=\"0\" y=\"-8000\" width=\"1\" height=\"16000\" result=\"a\"/>" + primitive + "</filter>"
+            + "<rect width=\"100\" height=\"100\" filter=\"url(#f)\"/></svg>";
+
+        SvgDocument document = SvgDocument.Parse(svg, new SvgLoadOptions { Limits = new SvgLimits { MaxFilterPixels = Limit } });
+        long largest = MeasureAllocations(document, 4000, 200, 1, out _);
+
+        // Two images of the limit: the running extrema of the morphology hold two values per pixel.
+        Assert.InRange(largest, 1, 2L * 4 * Limit);
+    }
+
+    [Fact]
+    public void MorphologyRadiusAboveTheImage_AllocatesNoMoreOnFourThreads()
+    {
+        // With a radius above the image height every output row reads every input row. Bands of output rows on four
+        // threads must not each run the first pass, with its images, over all rows.
+        string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1000\" height=\"1000\">"
+            + "<filter id=\"f\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"1000\" height=\"1000\"><feMorphology operator=\"dilate\" radius=\"3000\"/></filter>"
+            + "<rect x=\"450\" y=\"450\" width=\"100\" height=\"100\" filter=\"url(#f)\"/></svg>";
+
+        SvgDocument document = SvgDocument.Parse(svg, new SvgLoadOptions { CacheScenes = false });
+        _ = MeasureAllocations(document, 1000, 1000, 1, out long one);
+        _ = MeasureAllocations(document, 1000, 1000, 4, out long four);
+        this.output.WriteLine($"one thread: {one / 1024} KB; four threads: {four / 1024} KB");
+        Assert.InRange(four, 1, (one * 3) / 2);
+    }
+
+    [Fact]
+    public void MergeOfOneInputManyTimes_ConvertsItOnce()
+    {
+        // The flood is in linearRGB and SourceGraphic in sRGB, so the merge converts SourceGraphic. Fifty nodes that
+        // name it take one converted copy, not fifty.
+        static SvgDocument Document(int count)
+        {
+            StringBuilder svg = new("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"500\" height=\"500\">"
+                + "<filter id=\"f\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"500\" height=\"500\">"
+                + "<feFlood flood-color=\"red\" flood-opacity=\"0.2\" result=\"a\"/><feMerge><feMergeNode in=\"a\"/>");
+            _ = svg.Insert(svg.Length, "<feMergeNode in=\"SourceGraphic\"/>", count)
+                .Append("</feMerge></filter><rect width=\"500\" height=\"500\" fill=\"blue\" fill-opacity=\"0.5\" filter=\"url(#f)\"/></svg>");
+            return SvgDocument.Parse(svg.ToString(), new SvgLoadOptions { CacheScenes = false });
+        }
+
+        _ = MeasureAllocations(Document(2), 500, 500, 1, out long two);
+        _ = MeasureAllocations(Document(50), 500, 500, 1, out long fifty);
+        this.output.WriteLine($"2 nodes: {two / 1024} KB; 50 nodes: {fifty / 1024} KB");
+        Assert.InRange(fifty, 1, (two * 3) / 2);
+    }
+
+    /// <summary>
+    /// Draws a document with an allocator that records every buffer, and returns the size of the largest one.
+    /// </summary>
+    /// <param name="document">The document.</param>
+    /// <param name="width">The width of the image.</param>
+    /// <param name="height">The height of the image.</param>
+    /// <param name="threads">The degree of parallelism of the draw.</param>
+    /// <param name="total">Receives the sum of the sizes of all buffers of the draw, in bytes.</param>
+    /// <returns>The size of the largest buffer in bytes.</returns>
+    private static long MeasureAllocations(SvgDocument document, int width, int height, int threads, out long total)
+    {
+        TestMemoryAllocator allocator = new();
+        Configuration configuration = Configuration.Default.Clone();
+        configuration.MaxDegreeOfParallelism = threads;
+        configuration.MemoryAllocator = allocator;
+        using Image<Rgba32> image = new(configuration, width, height);
+        image.Mutate(configuration, x => x.Paint(canvas => canvas.DrawSvg(document, new RectangleF(0, 0, width, height))));
+
+        total = 0;
+        long largest = 0;
+        foreach (TestMemoryAllocator.AllocationRequest request in allocator.AllocationLog)
+        {
+            total += request.LengthInBytes;
+            largest = Math.Max(largest, request.LengthInBytes);
+        }
+
+        return largest;
+    }
+
     /// <summary>
     /// Loads and draws a document and returns the pixel at the center of the image, inside the square of most cases.
     /// </summary>

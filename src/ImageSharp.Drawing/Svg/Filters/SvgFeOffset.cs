@@ -50,8 +50,8 @@ internal sealed class SvgFeOffset : SvgFilterPrimitive
     /// <returns><see cref="SvgFilterBuildResult.Created"/>.</returns>
     public static SvgFilterBuildResult Create(SvgFilterBuildContext context, out SvgFilterPrimitive? primitive)
     {
-        float dx = context.ToUserX(GetNumber(context, SvgAttributeId.Dx));
-        float dy = context.ToUserY(GetNumber(context, SvgAttributeId.Dy));
+        float dx = context.ToUserX(context.GetNumber(SvgAttributeId.Dx, 0F));
+        float dy = context.ToUserY(context.GetNumber(SvgAttributeId.Dy, 0F));
         primitive = new SvgFeOffset(context.GetInput(context.Attributes.In), dx, dy);
         return SvgFilterBuildResult.Created;
     }
@@ -178,15 +178,6 @@ internal sealed class SvgFeOffset : SvgFilterPrimitive
             (byte)(((a.B * wa) + (b.B * wb) + (c.B * wc) + (d.B * wd) + 32768) >> 16),
             (byte)(((a.A * wa) + (b.A * wb) + (c.A * wc) + (d.A * wd) + 32768) >> 16));
     }
-
-    /// <summary>
-    /// Reads a number attribute.
-    /// </summary>
-    /// <param name="context">The build context.</param>
-    /// <param name="attribute">The attribute.</param>
-    /// <returns>The number, or 0 when the attribute is missing or is not exactly one number.</returns>
-    private static float GetNumber(SvgFilterBuildContext context, SvgAttributeId attribute)
-        => context.TryGetValue(attribute, out SvgFilterAttributeValue value) && value.NumberCount == 1 ? context.GetNumbers(in value)[0] : 0F;
 
     /// <summary>
     /// Converts an offset in user units to filter pixels.

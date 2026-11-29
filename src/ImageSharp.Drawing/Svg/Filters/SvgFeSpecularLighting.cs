@@ -77,13 +77,13 @@ internal sealed class SvgFeSpecularLighting : SvgFilterPrimitive
             return SvgFilterBuildResult.Transparent;
         }
 
-        float exponent = Math.Clamp(SvgLighting.GetNumber(context, SvgAttributeId.SpecularExponent, 1F), MinExponent, MaxExponent);
+        float exponent = Math.Clamp(context.GetNumber(SvgAttributeId.SpecularExponent, 1F), MinExponent, MaxExponent);
         primitive = new SvgFeSpecularLighting(
             context.GetInput(context.Attributes.In),
             light,
             context.ResolveColor(context.Style.FilterColors.LightingColor).ToPixel<Rgba32>(),
-            SvgLighting.GetNumber(context, SvgAttributeId.SurfaceScale, 1F),
-            SvgLighting.GetNumber(context, SvgAttributeId.SpecularConstant, 1F),
+            context.GetNumber(SvgAttributeId.SurfaceScale, 1F),
+            context.GetNumber(SvgAttributeId.SpecularConstant, 1F),
             exponent);
         return SvgFilterBuildResult.Created;
     }

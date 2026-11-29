@@ -65,8 +65,8 @@ internal sealed class SvgFeDiffuseLighting : SvgFilterPrimitive
             context.GetInput(context.Attributes.In),
             light,
             context.ResolveColor(context.Style.FilterColors.LightingColor).ToPixel<Rgba32>(),
-            SvgLighting.GetNumber(context, SvgAttributeId.SurfaceScale, 1F),
-            SvgLighting.GetNumber(context, SvgAttributeId.DiffuseConstant, 1F));
+            context.GetNumber(SvgAttributeId.SurfaceScale, 1F),
+            context.GetNumber(SvgAttributeId.DiffuseConstant, 1F));
         return SvgFilterBuildResult.Created;
     }
 
