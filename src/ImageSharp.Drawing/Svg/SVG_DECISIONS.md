@@ -338,8 +338,8 @@ The rows of 17.4 that the user decided are in Part B. Of the other rows, these a
 - **Reason**: under an enlarging transform `Fill(Pen, IPath)` shows its flattening: round caps and joins become polygonal (the probe of 20.3: up to 11,611 pixels and a channel difference of 255), and it fails the reference image `DrawSvg_Feature root-stretch` (0.0301%). Below scale 1 it differs by one level in 22 pixels. For non-scaling strokes the canvas form differed by one level in up to 117 pixels of a probe with curves.
 - **Alternative**: `Fill(Pen, IPath)` for every case: simpler code, one reference image fails, visible polygons under enlargement. Fork issue 2 holds the reproduction for upstream.
 - **Where**: `src/ImageSharp.Drawing/Svg/Rendering/SvgEmitter.cs` (the stroke branch with `GetMaxScale`); `SVG_DESIGN.md` 7 and 20.3.
-- **To revisit**: when upstream fixes issue 2, use `Fill(Pen, IPath)` for every case and check `DrawSvg_Feature root-stretch` and the probe of 20.3.
-- **Status**: chosen by the assistant, not confirmed by the user; 27 November 2026. The user's rule "follow the requests from the maintainer" asks to report trade-offs such as a loss of quality; this was reported, with no answer.
+- **To revisit**: when upstream fixes issue 2 (upstream issue https://github.com/SixLabors/ImageSharp.Drawing/issues/439), use `Fill(Pen, IPath)` for every case and check `DrawSvg_Feature root-stretch` and the probe of 20.3. A comment at the branch in `SvgEmitter.cs` names the issue and the lines to remove.
+- **Status**: chosen by the assistant, not confirmed by the user; 27 November 2026. The user's rule "follow the requests from the maintainer" asks to report trade-offs such as a loss of quality; this was reported, and the user confirmed the split on 29 November 2026 (Part B).
 
 #### D32. The side of an image whose size the document sets is limited to 65,535 pixels
 
@@ -838,6 +838,7 @@ Only text that the user typed counts. The words are quoted where they are record
 | 29 Nov 2026 | "fix both findings as follow-up packages" (after the report of R4) | Packages R5 (`opacity: inherit` under a layer) and R6 (the style cache for documents without custom properties), `SVG_IMPLEMENTATION_PHASE7.md` section 5. |
 | 29 Nov 2026 | "Do a code review and simplification. Fix all findings." | The code review of `SVG_DESIGN.md` 22.8: six passes, two fix packages, and a cleanup pass. The choices that the fixes needed are the entries D56 to D74 of Part A. |
 | 29 Nov 2026 | "fix the directory link gap" (after the security review, which reported that only a link of the file itself was checked) | A file reference follows every symbolic link and junction on its path, and loads only when the file that it reaches is inside the directory that `ResourceBaseDirectory` reaches (`SvgImageSource.GetRealPath`; test `SvgPaintContentTests.DrawSvg_ImageThroughADirectoryLinkLeavingBaseIsRefused`). Before, a directory link inside the base directory that pointed outside was followed: the code called it part of the directory that the caller chose. Not covered: a hard link to a file outside, and a link that changes between the check and the open. |
+| 29 Nov 2026 | "keep the split, but at a reference to https://github.com/SixLabors/ImageSharp.Drawing/issues/439 in the code to explain how to remove it when the issue is fixed" (after a check of each recommendation of the upstream owner's reply; the stroke recommendation was the one followed only in part) | D31 stays: `Fill(Pen, IPath)` for a transform that does not enlarge, the emitter's own outline for one that enlarges. The comment at that branch of `SvgEmitter.cs` names the upstream issue and says what to remove and what to check. |
 
 ## Part C: Improvements Proposed and Not Built
 
@@ -878,7 +879,7 @@ Each issue has a reproduction against upstream `main` and a suggested fix. Every
 | Issue | Title | What the SVG code does around it |
 |---|---|---|
 | 1 | A region clip under a scale draws a row twice | Nothing. The double draw and the coverage restore of `ApplyCoverageRun` were checked and not changed; no image of the test suite depends on them (19.2). |
-| 2 | `Fill(Pen, IPath)` flattens the stroke in local units | A workaround: the emitter uses `Fill(Pen, IPath)` only when the transform does not enlarge and builds its own outline otherwise (D31, 20.3). |
+| 2 | `Fill(Pen, IPath)` flattens the stroke in local units (upstream issue 439) | A workaround: the emitter uses `Fill(Pen, IPath)` only when the transform does not enlarge and builds its own outline otherwise (D31, 20.3). |
 | 3 | `ArcLineSegment` flattens once at construction | A workaround for `rect` only: the corners are cubic curves (`SvgResolver.CreateRect`). Arcs of path data still use `ArcLineSegment` (D28, 14.3). |
 | 4 | Zero-length dashes are dropped | Nothing. `painting/stroke-dasharray/0-n-with-round-caps` and `0-n-with-square-caps` fail for this reason. |
 | 5 | A dashed stroke becomes solid above 5,000 dashes | Nothing. |

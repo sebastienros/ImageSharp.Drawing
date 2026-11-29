@@ -39,7 +39,9 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// transform does not enlarge, <see cref="DrawingCanvas.Fill(Pen, IPath)"/> does that. When it enlarges, an outline built
 /// in user space would show its flattening, so the emitter builds the outline itself, in a copy of user space scaled
 /// uniformly by the largest scale of the transform so that curves flatten at device precision, scales the outline back
-/// to user space, and fills it under the node transform. Both cost an outline per such stroke per render.
+/// to user space, and fills it under the node transform. Both cost an outline per such stroke per render. The second
+/// branch is a workaround for https://github.com/SixLabors/ImageSharp.Drawing/issues/439 and goes when that issue is
+/// fixed; the stroke branch of the node writer says how.
 /// </para>
 /// </remarks>
 internal static partial class SvgEmitter
@@ -556,6 +558,13 @@ internal static partial class SvgEmitter
             // so curves and round joins flatten at device precision, then scale the outline back to user space and fill
             // it under the node transform. The dash pattern and the width scale together, so dashes keep their user space
             // lengths, and the brush stays in user space.
+            //
+            // Workaround for https://github.com/SixLabors/ImageSharp.Drawing/issues/439: DrawingCanvas.Fill(Pen, IPath)
+            // builds its outline in local units, so it is polygonal under an enlarging transform. When that issue is
+            // fixed, remove the scale and its test above and everything from here to the end of the method, so that
+            // canvas.Fill(stroke, node.Path) serves every transform that is not conformal (GetMaxScale stays: the filter
+            // code uses it). Then check the reference image of the test DrawSvg_Feature for root-stretch, which fails
+            // with Fill(Pen, IPath) today, and the round caps and joins of a stroke under a scale of 40.
             IPath scaled = node.Path!.Transform(Matrix4x4.CreateScale(scale, scale, 1F));
             IPath outline = stroke.GeneratePath(scaled, stroke.StrokeWidth * scale)
                 .Transform(Matrix4x4.CreateScale(1F / scale, 1F / scale, 1F));
