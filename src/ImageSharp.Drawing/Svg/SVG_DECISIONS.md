@@ -2,7 +2,7 @@
 
 Date: 28 November 2026. State of the code: commit `80aa272` of the SVG branch of the fork.
 
-This register lists the choices that the SVG work made without an answer from the user. On 28 November 2026 the user asked to "Document the choices you made that were pending for my answers and keep them. So we can decide to revisit in a future session." So every choice in Part A stays as implemented. Each entry stands alone: it says what was decided, why, what the other option would change, where the choice lives in the code and the tests, and what to check to reverse it. A later session can revisit one entry without the others.
+This register lists the choices that the SVG work made without an answer from the user. On 28 November 2026 the user asked for these choices to be written down and kept, so that they can be revisited later. So every choice in Part A stays as implemented. Each entry stands alone: it says what was decided, why, what the other option would change, where the choice lives in the code and the tests, and what to check to reverse it. A later session can revisit one entry without the others.
 
 The register has three parts:
 
@@ -22,7 +22,7 @@ The status of every entry in this part is "chosen by the assistant, not confirme
 
 - **Question**: when the specifications leave a rendering case open, or when the specification and the browsers disagree, which behaviour does the renderer follow?
 - **Choice**: the specification first; where the specification leaves a choice, the rendered output of Chromium (the oracle in `tests/SvgTools/`, used as a black box). `SVG_DESIGN.md` 15.1 and 16.1 describe the rule.
-- **Reason**: the user said "follow what skia/netvips do" on 25 November 2026, about the corners of rounded rectangles. The plans of the work had already chosen Chromium as the oracle for new reference images. Chromium renders the whole feature set, and its output can be produced for every test document; Svg.Skia and librsvg do not render all of it (section 4.2).
+- **Reason**: the user asked on 25 November 2026 to follow what Skia and NetVips do, about the corners of rounded rectangles. The plans of the work had already chosen Chromium as the oracle for new reference images. Chromium renders the whole feature set, and its output can be produced for every test document; Svg.Skia and librsvg do not render all of it (section 4.2).
 - **Alternative**: decide open cases by the output of Svg.Skia and NetVips (librsvg). Where those two disagree with each other or do not support a feature, a further rule would be needed. The effect on output and on the conformance count is not analysed.
 - **Where**: code comments that say "as Chromium" or "as in Chromium" throughout `src/ImageSharp.Drawing/Svg/`; the tables of `SVG_DESIGN.md` 16.4 and 17.4.
 - **To revisit**: confirm or replace the rule. Each later entry of this part that says "as Chromium" would then need a check against the new rule. Not analysed further.
@@ -120,7 +120,7 @@ The status of every entry in this part is "chosen by the assistant, not confirme
 - **Alternative**: render as Chromium does: −3 passing tests (16.4).
 - **Where**: `src/ImageSharp.Drawing/Svg/Filters/SvgFeImage.cs` and the cycle checks of the resolve stage; `SVG_DESIGN.md` 16.4 (row "An `feImage` cycle drops the element that closes it").
 - **To revisit**: three passing `feImage` tests would fail (16.4).
-- **Status**: the user decided "keep the spec for the phase 4 filter rules" on 26 November 2026. This rule is listed in the same table, but the specification does not settle it, so it is not clear that the decision covers it (inference). Listed here so that it can be confirmed.
+- **Status**: the user decided on 26 November 2026 to keep the specification for the phase 4 filter rules. This rule is listed in the same table, but the specification does not settle it, so it is not clear that the decision covers it (inference). Listed here so that it can be confirmed.
 
 #### D11. `feTurbulence` from the W3C reference code
 
@@ -292,7 +292,7 @@ The rows of 17.4 that the user decided are not entries of this part. Of the othe
 
 - **Question**: may the reference images that change because of the unassociated gradient interpolation be replaced?
 - **Choice**: `fluent-moose` and `fluent-soft-ice-cream` were replaced after a comparison with the Chromium oracle: 0.366% → 0.193% and 0.124% → 0.098% from the oracle. (`root-stretch` changed by the corner decision, which the user made.)
-- **Reason**: the user ordered the gradient change ("make the gradient option public"); the new images are closer to Chromium.
+- **Reason**: the user ordered the gradient change, with a public option for it; the new images are closer to Chromium.
 - **Alternative**: revert the two images; then the gradient change would fail those two tests.
 - **Where**: `tests/Images/ReferenceOutput/Svg/SvgRenderTests/DrawSvg_Corpus_fluent-moose.png`, `DrawSvg_Corpus_fluent-soft-ice-cream.png`; `SVG_DESIGN.md` 14.
 - **To revisit**: nothing to do unless the user wants the old images; the report said "say if you want those reverted".
@@ -338,7 +338,7 @@ The rows of 17.4 that the user decided are not entries of this part. Of the othe
 - **Alternative**: `Fill(Pen, IPath)` for every case: simpler code, one reference image fails, visible polygons under enlargement. Fork issue 2 holds the reproduction for upstream.
 - **Where**: `src/ImageSharp.Drawing/Svg/Rendering/SvgEmitter.cs` (the stroke branch with `GetMaxScale`); `SVG_DESIGN.md` 7 and 20.3.
 - **To revisit**: when upstream fixes issue 2 (upstream issue https://github.com/SixLabors/ImageSharp.Drawing/issues/439), use `Fill(Pen, IPath)` for every case and check `DrawSvg_Feature root-stretch` and the probe of 20.3. A comment at the branch in `SvgEmitter.cs` names the issue and the lines to remove.
-- **Status**: chosen by the assistant, not confirmed by the user; 27 November 2026. The user's rule "follow the requests from the maintainer" asks to report trade-offs such as a loss of quality; this was reported, and the user confirmed the split on 29 November 2026.
+- **Status**: chosen by the assistant, not confirmed by the user; 27 November 2026. The user's rule to follow the requests of the maintainer asks to report trade-offs such as a loss of quality; this was reported, and the user confirmed the split on 29 November 2026.
 
 #### D32. The side of an image whose size the document sets is limited to 65,535 pixels
 
@@ -348,7 +348,7 @@ The rows of 17.4 that the user decided are not entries of this part. Of the othe
 - **Alternative**: a public property of `SvgLimits` (new public API), or no limit once issue 6 is fixed in core.
 - **Where**: `src/ImageSharp.Drawing/Svg/SvgDocument.Render.cs` (`MaxRenderSide`); `SvgDocumentRenderTests` (65,535 and 65,536 pixels wide); `SVG_DESIGN.md` 6 and 10.
 - **To revisit**: change the constant and the two tests.
-- **Status**: chosen by the assistant, not confirmed by the user; reported on 26 November 2026 ("The limit is an internal constant"), without a question. The user's decision "reuse MaxImagePixels, no separate MaxOutputPixels" covers the pixel limit, not this side limit.
+- **Status**: chosen by the assistant, not confirmed by the user; reported on 26 November 2026 ("The limit is an internal constant"), without a question. The user's decision to reuse `MaxImagePixels`, without a separate `MaxOutputPixels`, covers the pixel limit, not this side limit.
 
 #### D33. Three changes to the cost of the local copy of the bidirectional algorithm
 
@@ -438,7 +438,7 @@ The rows of 17.4 that the user decided are not entries of this part. Of the othe
 
 - **Question**: what do the severity labels of the fork issues mean?
 - **Choice**: high: a potential for denial of service, or wrong output for common valid input with no workaround for the caller; medium: wrong output under specific conditions, a large performance cost, or an API gap that forces a workaround; low: extreme sizes only, or tests and tools.
-- **Reason**: the user asked to "assign severity and target tags for each issue" and named no scale.
+- **Reason**: the user asked for a severity label and a target label on each issue and named no scale.
 - **Alternative**: another scale; the labels of issues 1 to 14 would change.
 - **Where**: the labels of the issues in the fork (no file in the repository).
 - **To revisit**: relabel the issues.
