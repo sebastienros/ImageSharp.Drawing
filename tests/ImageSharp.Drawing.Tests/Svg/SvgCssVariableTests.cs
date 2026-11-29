@@ -178,6 +178,47 @@ public class SvgCssVariableTests
         Assert.Equal(DescribeNodes(SvgDocument.Parse(SvgOpen + literals + "</svg>")), DescribeNodes(SvgDocument.Parse(SvgOpen + variables + "</svg>")));
     }
 
+    // The content of a layer inherits from the computed style of the element, so the styles that the box query of a clip
+    // computes for the children are the styles of the walk inside the layer. Here every opacity: inherit takes 0.5 (CSS
+    // Cascading 4), under a layer for a clip that needs coverage, for isolation, and for a blend mode, and the document
+    // resolves to the nodes of the same document written with literal values (which has no style cache).
+    [Fact]
+    public void Var_UnderALayerWithOpacityInherit_ResolvesAsLiteralValues()
+    {
+        const string variables = """
+            <style>
+            svg { --o: 0.5; --w: 20px; --c: green }
+            .box { width: var(--w); height: var(--w); fill: var(--c); opacity: inherit }
+            </style>
+            <clipPath id="u"><rect width="15" height="40"/><rect x="15" width="40" height="40"/></clipPath>
+            <g style="opacity: var(--o); clip-path: url(#u)">
+              <rect class="box"/>
+              <g style="opacity: inherit; clip-path: inset(1px)"><rect class="box" x="30" style="--w: 10px"/></g>
+            </g>
+            <g style="opacity: var(--o); isolation: isolate" transform="translate(100 0)">
+              <rect class="box"/>
+              <g style="opacity: inherit; mix-blend-mode: multiply"><rect class="box" x="30"/></g>
+            </g>
+            """;
+
+        const string literals = """
+            <style>
+            .box { width: 20px; height: 20px; fill: green; opacity: 0.5 }
+            </style>
+            <clipPath id="u"><rect width="15" height="40"/><rect x="15" width="40" height="40"/></clipPath>
+            <g style="opacity: 0.5; clip-path: url(#u)">
+              <rect class="box"/>
+              <g style="opacity: 0.5; clip-path: inset(1px)"><rect class="box" x="30" style="width: 10px; height: 10px"/></g>
+            </g>
+            <g style="opacity: 0.5; isolation: isolate" transform="translate(100 0)">
+              <rect class="box"/>
+              <g style="opacity: 0.5; mix-blend-mode: multiply"><rect class="box" x="30"/></g>
+            </g>
+            """;
+
+        Assert.Equal(DescribeNodes(SvgDocument.Parse(SvgOpen + literals + "</svg>")), DescribeNodes(SvgDocument.Parse(SvgOpen + variables + "</svg>")));
+    }
+
     private static List<string> DescribeNodes(SvgDocument document)
     {
         static string Box(RectangleF box, System.Numerics.Matrix3x2 transform)
@@ -202,6 +243,10 @@ public class SvgCssVariableTests
                 {
                     nodes.Add($"clip {Box(clip.Bounds, transform)}");
                 }
+            }
+            else if (node.Kind == SvgRenderNodeKind.BeginLayer)
+            {
+                nodes.Add(string.Create(CultureInfo.InvariantCulture, $"layer {node.Opacity} {node.BlendMode}"));
             }
             else
             {

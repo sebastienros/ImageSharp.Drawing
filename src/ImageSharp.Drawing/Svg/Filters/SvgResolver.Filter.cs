@@ -90,7 +90,9 @@ internal sealed partial class SvgResolver
 
     /// <summary>
     /// Opens the filter of an element before its content resolves. When the filter applies, the context changes to the
-    /// user space of the element with an opacity of 1, so the content resolves as the source of the filter.
+    /// user space of the element and its <see cref="SvgResolveContext.Opacity"/> becomes 1, so the content resolves as
+    /// the source of the filter and the filter node applies the opacity. The style stays the computed style of the
+    /// element, which the children inherit from.
     /// </summary>
     /// <remarks>
     /// Every entry of the filter list resolves here: a <c>url()</c> entry into the graph of its <c>filter</c> element, a
@@ -194,11 +196,12 @@ internal sealed partial class SvgResolver
             return true;
         }
 
-        scope = new SvgFilterScope(this.nodes.Count, [.. graphs], [.. growth], context.Transform, context.Style.Opacity);
+        scope = new SvgFilterScope(this.nodes.Count, [.. graphs], [.. growth], context.Transform, context.Opacity);
         this.filterNesting++;
-        SvgComputedStyle contentStyle = context.Style;
-        contentStyle.Opacity = 1F;
-        context = new SvgResolveContext(in contentStyle, Matrix3x2.Identity, context.Viewport, context.Depth);
+
+        // The content has no style key, so the styles of the content of a filter are computed without the style cache
+        // (SVG_DECISIONS.md D53).
+        context = new SvgResolveContext(context.Style, Matrix3x2.Identity, context.Viewport, context.Depth) { Opacity = 1F };
         return true;
     }
 

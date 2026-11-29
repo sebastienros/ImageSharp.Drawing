@@ -109,7 +109,7 @@ internal sealed partial class SvgResolver
         {
             Kind = SvgRenderNodeKind.Draw,
             Path = new RectanglePolygon(visible),
-            Fill = new SvgImagePaint(texture, placement, nearest, style.Opacity),
+            Fill = new SvgImagePaint(texture, placement, nearest, context.Opacity),
             FillRule = IntersectionRule.NonZero,
             TransformIndex = this.GetTransformIndex(context.Transform),
             Bounds = TransformBounds(visible, context.Transform),
@@ -219,7 +219,7 @@ internal sealed partial class SvgResolver
 
         Matrix3x2 outer = placement * context.Transform;
         ReadOnlySpan<Matrix3x2> transforms = document.Transforms;
-        float opacity = context.Style.Opacity;
+        float opacity = context.Opacity;
         int group = this.BeginGroup(opacity);
         this.nodes.Add(new SvgRenderNode
         {

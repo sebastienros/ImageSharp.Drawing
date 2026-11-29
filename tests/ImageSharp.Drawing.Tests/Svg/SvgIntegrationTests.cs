@@ -25,7 +25,7 @@ public class SvgIntegrationTests
     /// <summary>
     /// A data URI of a PNG image of 16 x 12 opaque pixels.
     /// </summary>
-    private const string PngDataUri = "data:image/png;base64,"
+    internal const string PngDataUri = "data:image/png;base64,"
         + "iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAYAAABr5z2BAAABI0lEQVR42hXQoXEDMQBE0WshyPxQkIlakEsIC1YDBmpBM65A1FAd"
         + "eNRAgIAbOGymFpR34JEFH+y2bd/ri51A3P7WD4lMsVUanWE7mCy27SLATiBeBEhkiq3S6AzbwWRdzsBVgJ1AvAqQyBRbpdEZtoPJ"
         + "up6BmwA7gXgTIJEptkqjM2wHk3U7A79/64udQPz9Xj8kMsVWaXSG7WCy2La7ADuBeBcgkSm2SqMzbAeTdT8DDwF2AvEhQCJTbJVG"

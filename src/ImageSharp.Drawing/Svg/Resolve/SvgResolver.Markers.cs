@@ -58,8 +58,10 @@ internal sealed partial class SvgResolver
             return false;
         }
 
-        int group = this.BeginGroup(style.Opacity);
+        float opacity = context.Opacity;
+        int group = this.BeginGroup(opacity);
 
+        // The shape has no children, so its changed style reaches no element through inheritance.
         SvgComputedStyle shapeStyle = style;
         shapeStyle.Opacity = 1F;
         shapeStyle.MarkerStart = default;
@@ -76,7 +78,7 @@ internal sealed partial class SvgResolver
         if (added > 1 || (added == 1 && this.nodes[first].Kind != SvgRenderNodeKind.Draw))
         {
             this.AddMarkers(index, kind, in context);
-            this.EndGroup(group, style.Opacity);
+            this.EndGroup(group, opacity);
             return true;
         }
 
@@ -131,7 +133,7 @@ internal sealed partial class SvgResolver
                 break;
         }
 
-        this.EndGroup(group, style.Opacity);
+        this.EndGroup(group, opacity);
         return true;
     }
 
