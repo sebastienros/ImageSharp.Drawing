@@ -187,11 +187,17 @@ internal sealed class SvgFilterEngine
         Rectangle[][] subregions = new Rectangle[count][];
         Rectangle[] regions = new Rectangle[count];
         Rectangle[] sourceAreas = new Rectangle[count];
+        int maxPrimitives = 0;
         for (int g = 0; g < count; g++)
         {
             areas[g] = new Rectangle[graphs[g].Primitives.Length];
             subregions[g] = new Rectangle[graphs[g].Primitives.Length];
+            maxPrimitives = Math.Max(maxPrimitives, graphs[g].Primitives.Length);
         }
+
+        // The scratch space of the live pixel count, sized for the largest graph and shared by every graph and round.
+        long[] pixelScratch = new long[maxPrimitives];
+        int[] copiedScratch = new int[maxPrimitives];
 
         // Lower the scale until every result fits the limits. The reach of the primitives scales with the scale, so the
         // areas shrink about in proportion; a few rounds settle it.
@@ -241,7 +247,7 @@ internal sealed class SvgFilterEngine
             for (int g = first; g < count; g++)
             {
                 engine.graph = graphs[g];
-                total = Math.Max(total, engine.ComputeLivePixels(areas[g], sourceAreas[g], previous));
+                total = Math.Max(total, engine.ComputeLivePixels(areas[g], sourceAreas[g], previous, pixelScratch, copiedScratch));
                 previous = (long)areas[g][^1].Width * areas[g][^1].Height;
             }
 
@@ -301,6 +307,29 @@ internal sealed class SvgFilterEngine
             int last = (int)((long)count * (band + 1) / bands);
             action(first, last);
         });
+    }
+
+    /// <summary>
+    /// Returns the width of the column chunks of a separable primitive whose horizontal pass writes an intermediate image
+    /// of the output columns over the input rows that the vertical pass reads.
+    /// </summary>
+    /// <remarks>
+    /// A wide and low output that reads a narrow and tall input would need an intermediate image of the width of the one
+    /// times the height of the other, far more pixels than either image, which the pixel limit of the engine bounds. So
+    /// the primitive computes the output in chunks of columns whose intermediate image has at most as many pixels as the
+    /// larger of the two images, rounded down to a multiple of <paramref name="step"/> and at least
+    /// <paramref name="step"/> columns. An output that is not wider than its input is one chunk.
+    /// </remarks>
+    /// <param name="area">The output area.</param>
+    /// <param name="source">The input area.</param>
+    /// <param name="rows">The number of rows of the intermediate image; greater than 0.</param>
+    /// <param name="step">The column count that a chunk is a multiple of, such as the strip width of a vertical pass.</param>
+    /// <returns>The chunk width; the width of <paramref name="area"/> when the output is one chunk.</returns>
+    internal static int GetChunkWidth(Rectangle area, Rectangle source, int rows, int step)
+    {
+        long budget = Math.Max((long)area.Width * area.Height, (long)source.Width * source.Height);
+        long columns = budget / rows;
+        return columns >= area.Width ? area.Width : (int)Math.Max(columns / step * step, step);
     }
 
     /// <summary>
@@ -490,16 +519,21 @@ internal sealed class SvgFilterEngine
     /// <param name="areas">The area of each result; empty for a result that is not computed.</param>
     /// <param name="sourceArea">The area of <c>SourceGraphic</c> and <c>SourceAlpha</c>.</param>
     /// <param name="previousPixels">The pixels of the result of the previous filter of a chain, which stays alive during the run.</param>
+    /// <param name="pixelScratch">
+    /// Scratch space with at least one entry per primitive of the graph. The method overwrites the entries it uses, so the
+    /// caller can pass the same space for every graph and round of a plan.
+    /// </param>
+    /// <param name="copiedScratch">Scratch space with at least one entry per primitive of the graph, used as <paramref name="pixelScratch"/>.</param>
     /// <returns>The pixel count.</returns>
-    private long ComputeLivePixels(Rectangle[] areas, Rectangle sourceArea, long previousPixels)
+    private long ComputeLivePixels(Rectangle[] areas, Rectangle sourceArea, long previousPixels, Span<long> pixelScratch, Span<int> copiedScratch)
     {
         SvgFilterPrimitive[] primitives = this.graph.Primitives;
         int[] lastUse = this.graph.LastUse;
 
         // The pixels of each result until it is released, and the last primitive that counted it as a copy, so an input
         // that a primitive names several times counts once.
-        long[] pixels = new long[primitives.Length];
-        int[] copiedBy = new int[primitives.Length];
+        Span<long> pixels = pixelScratch[..primitives.Length];
+        Span<int> copiedBy = copiedScratch[..primitives.Length];
         for (int i = 0; i < primitives.Length; i++)
         {
             pixels[i] = (long)areas[i].Width * areas[i].Height;
@@ -507,25 +541,7 @@ internal sealed class SvgFilterEngine
         }
 
         // The same release points of the standard inputs as in Execute.
-        int lastGraphic = -1;
-        int lastAlpha = -1;
-        int firstAlpha = -1;
-        for (int i = 0; i < primitives.Length; i++)
-        {
-            if (areas[i].IsEmpty)
-            {
-                continue;
-            }
-
-            foreach (int input in primitives[i].Inputs)
-            {
-                lastGraphic = input == SvgFilterPrimitive.SourceGraphic ? i : lastGraphic;
-                lastAlpha = input == SvgFilterPrimitive.SourceAlpha ? i : lastAlpha;
-                firstAlpha = input == SvgFilterPrimitive.SourceAlpha && firstAlpha < 0 ? i : firstAlpha;
-            }
-        }
-
-        lastGraphic = Math.Max(lastGraphic, firstAlpha);
+        GetSourceReleases(primitives, areas, out int lastGraphic, out int lastAlpha);
 
         long sourcePixels = (long)sourceArea.Width * sourceArea.Height;
         bool graphicAlive = false;
@@ -601,6 +617,43 @@ internal sealed class SvgFilterEngine
     }
 
     /// <summary>
+    /// Returns the last primitive that reads each standard input, so its image can be released after it.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Execute"/> releases the images at these points and <see cref="ComputeLivePixels"/> counts them the same
+    /// way. <c>SourceAlpha</c> derives from <c>SourceGraphic</c>, so <c>SourceGraphic</c> stays until the first reader of
+    /// <c>SourceAlpha</c> has run. A primitive whose area is empty does not run and reads nothing, so it does not count:
+    /// otherwise <c>SourceGraphic</c> could be released at such a primitive and rendered a second time for a later reader
+    /// of <c>SourceAlpha</c>.
+    /// </remarks>
+    /// <param name="primitives">The primitives of the graph.</param>
+    /// <param name="areas">The area of each result; empty for a primitive that does not run.</param>
+    /// <param name="lastGraphic">When this method returns, contains the primitive after which <c>SourceGraphic</c> is released, or -1.</param>
+    /// <param name="lastAlpha">When this method returns, contains the last reader of <c>SourceAlpha</c>, or -1.</param>
+    private static void GetSourceReleases(SvgFilterPrimitive[] primitives, Rectangle[] areas, out int lastGraphic, out int lastAlpha)
+    {
+        lastGraphic = -1;
+        lastAlpha = -1;
+        int firstAlpha = -1;
+        for (int i = 0; i < primitives.Length; i++)
+        {
+            if (areas[i].IsEmpty)
+            {
+                continue;
+            }
+
+            foreach (int input in primitives[i].Inputs)
+            {
+                lastGraphic = input == SvgFilterPrimitive.SourceGraphic ? i : lastGraphic;
+                lastAlpha = input == SvgFilterPrimitive.SourceAlpha ? i : lastAlpha;
+                firstAlpha = input == SvgFilterPrimitive.SourceAlpha && firstAlpha < 0 ? i : firstAlpha;
+            }
+        }
+
+        lastGraphic = Math.Max(lastGraphic, firstAlpha);
+    }
+
+    /// <summary>
     /// Renders the source and executes the primitives in order.
     /// </summary>
     /// <param name="content">The content of the filtered element for the first filter of a chain, or <see langword="null"/>.</param>
@@ -625,30 +678,7 @@ internal sealed class SvgFilterEngine
         SvgFilterImage? sourceAlpha = null;
         SvgFilterImage?[] inputImages = new SvgFilterImage?[4];
         List<SvgFilterImage> temporaries = [];
-
-        // The last primitive that reads each standard input, so its image can be released after it. SourceAlpha derives
-        // from SourceGraphic, so SourceGraphic stays until the first reader of SourceAlpha has run. A primitive whose
-        // area is empty does not run and reads nothing, so it does not count: otherwise SourceGraphic could be released
-        // at such a primitive and rendered a second time for a later reader of SourceAlpha.
-        int lastGraphic = -1;
-        int lastAlpha = -1;
-        int firstAlpha = -1;
-        for (int i = 0; i < primitives.Length; i++)
-        {
-            if (areas[i].IsEmpty)
-            {
-                continue;
-            }
-
-            foreach (int input in primitives[i].Inputs)
-            {
-                lastGraphic = input == SvgFilterPrimitive.SourceGraphic ? i : lastGraphic;
-                lastAlpha = input == SvgFilterPrimitive.SourceAlpha ? i : lastAlpha;
-                firstAlpha = input == SvgFilterPrimitive.SourceAlpha && firstAlpha < 0 ? i : firstAlpha;
-            }
-        }
-
-        lastGraphic = Math.Max(lastGraphic, firstAlpha);
+        GetSourceReleases(primitives, areas, out int lastGraphic, out int lastAlpha);
 
         try
         {

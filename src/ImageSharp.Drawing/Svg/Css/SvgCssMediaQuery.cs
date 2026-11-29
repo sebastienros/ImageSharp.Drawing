@@ -148,25 +148,14 @@ internal static class SvgCssMediaQuery
                 return true;
             }
 
-            // A comma separates two queries only outside every block. A closing token closes only the innermost open
-            // block, as in CSS Syntax: any other closing token is a plain token, so ")" alone opens or closes nothing, and
-            // "]" does not end a block that "(" opened.
+            // A comma separates two queries only outside every block (SvgCssParser.TrackOpenBlock).
             int start = 0;
             for (int i = 0; i <= tokens.Length; i++)
             {
                 if (i < tokens.Length)
                 {
                     SvgCssTokenKind kind = tokens[i].Kind;
-                    SvgCssTokenKind closing = SvgCssParser.ClosingKind(kind);
-                    if (closing != SvgCssTokenKind.EndOfFile)
-                    {
-                        open.Append(closing);
-                    }
-                    else if (open.Length > 0 && kind == open[open.Length - 1])
-                    {
-                        open.Truncate(open.Length - 1);
-                    }
-
+                    SvgCssParser.TrackOpenBlock(ref open, kind);
                     if (kind != SvgCssTokenKind.Comma || open.Length != 0)
                     {
                         continue;
@@ -365,22 +354,7 @@ internal static class SvgCssMediaQuery
         // Find the matching closing parenthesis.
         bool function = tokens[i].Kind == SvgCssTokenKind.Function;
         int open = i;
-        int level = 0;
-        int close = -1;
-        for (int t = open; t < tokens.Length; t++)
-        {
-            SvgCssTokenKind kind = tokens[t].Kind;
-            if (kind is SvgCssTokenKind.OpenParenthesis or SvgCssTokenKind.Function)
-            {
-                level++;
-            }
-            else if (kind == SvgCssTokenKind.CloseParenthesis && --level == 0)
-            {
-                close = t;
-                break;
-            }
-        }
-
+        int close = FindClose(tokens, open);
         if (close < 0)
         {
             i = -1;

@@ -122,11 +122,13 @@ internal sealed class SvgStyleContext
         List<SvgLength> table = this.Parser.DashLengths;
 
         // Only ch, alone or in a math function, reads the font, and the advance of "0" is all that it reads. The advance
-        // is asked for only then, because the answer loads the font. 0.5 is the advance without a font (SvgUnits).
+        // is asked for only then, because the answer loads the font. 0.5 is the advance without a font (SvgUnits). A math
+        // function is looked up as SvgUnits evaluates it, through the context of the basis.
         float zeroAdvance = 0F;
         for (int i = 0; i < value.Count; i++)
         {
-            if (this.GetSpecifiedDash(value, table, i).Unit is SvgLengthUnit.Ch or SvgLengthUnit.Calc)
+            SvgLength dash = this.GetSpecifiedDash(value, table, i);
+            if (SvgUnits.UsesCh(dash, dash.Unit == SvgLengthUnit.Calc ? units.Context?.GetCalc(dash) : null))
             {
                 zeroAdvance = units.Font is SvgTextStyle font ? this.GetZeroAdvance(font) : 0.5F;
                 break;

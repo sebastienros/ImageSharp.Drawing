@@ -74,8 +74,9 @@ internal struct SvgElement
 
     /// <summary>
     /// Gets or sets a value indicating whether a geometry attribute of a <c>rect</c>, <c>circle</c>, <c>ellipse</c>, or
-    /// <c>line</c> uses <c>ch</c> or a math function, which can contain <c>ch</c>. Such a length refers to the font of each
-    /// instance, which the font size alone does not name, so the resolve does not share the geometry between instances.
+    /// <c>line</c> uses <c>ch</c>, alone or in a math function (<see cref="SvgUnits.UsesCh"/>). Such a length refers to the
+    /// font of each instance, which the font size alone does not name, so the resolve does not share the geometry between
+    /// instances.
     /// The flag fits in the padding of the struct, as <see cref="HasConditionalAttributes"/> does.
     /// </summary>
     public bool HasFontGeometry { readonly get; set; }

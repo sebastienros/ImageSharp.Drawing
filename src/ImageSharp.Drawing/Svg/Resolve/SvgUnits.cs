@@ -61,6 +61,21 @@ internal static class SvgUnits
         || (value.Unit == SvgLengthUnit.Calc && units.Context?.GetCalc(value)?.HasPercentage != false);
 
     /// <summary>
+    /// Returns whether a length refers to the font through <c>ch</c>, the advance of "0": the unit <c>ch</c>, or a math
+    /// function with a <c>ch</c> value at any depth (<see cref="SvgCalcExpression.HasCh"/>). No other unit reads the
+    /// font; <c>em</c> and <c>ex</c> read the font size only.
+    /// </summary>
+    /// <param name="value">The length.</param>
+    /// <param name="expression">
+    /// The expression of <paramref name="value"/> when its unit is <see cref="SvgLengthUnit.Calc"/>, or
+    /// <see langword="null"/> when it is not known, which counts as a use of <c>ch</c>. Ignored for other units.
+    /// </param>
+    /// <returns><see langword="true"/> if the length can depend on the font; otherwise, <see langword="false"/>.</returns>
+    public static bool UsesCh(SvgLength value, SvgCalcExpression? expression)
+        => value.Unit == SvgLengthUnit.Ch
+        || (value.Unit == SvgLengthUnit.Calc && expression?.HasCh != false);
+
+    /// <summary>
     /// Runs the expression of a math function that mixes units.
     /// </summary>
     /// <param name="value">A length of unit <see cref="SvgLengthUnit.Calc"/>.</param>

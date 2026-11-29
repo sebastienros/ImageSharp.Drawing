@@ -48,23 +48,9 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
     private const int TableSize = 256;
 
     // The tables of R, G, B, and A, in that order; null for a channel whose function is the identity. A channel whose
-    // function is discrete holds its steps instead of a table.
+    // function is discrete holds its steps instead of a table; bit c of the mask is set for such a channel c.
     private readonly float[]?[] tables;
-    private readonly bool[] discrete;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="SvgFeComponentTransfer"/> class whose functions are all sampled into
-    /// tables.
-    /// </summary>
-    /// <param name="input">The input index.</param>
-    /// <param name="tables">
-    /// The four tables of R, G, B, and A, made by <see cref="CreateTable"/>, <see cref="CreateLinear"/>, or
-    /// <see cref="CreateGamma"/>; <see langword="null"/> for the identity. At least one is not <see langword="null"/>.
-    /// </param>
-    internal SvgFeComponentTransfer(int input, float[]?[] tables)
-        : this(input, tables, new bool[4])
-    {
-    }
+    private readonly byte discrete;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SvgFeComponentTransfer"/> class.
@@ -75,8 +61,11 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
     /// <see cref="CreateGamma"/>, or the steps of <see cref="CreateDiscrete"/>; <see langword="null"/> for the identity. At
     /// least one is not <see langword="null"/>.
     /// </param>
-    /// <param name="discrete">For each of the four channels, whether its entry holds the steps of a discrete function.</param>
-    internal SvgFeComponentTransfer(int input, float[]?[] tables, bool[] discrete)
+    /// <param name="discrete">
+    /// A bit mask with bit c set when the entry of channel c (0 for R to 3 for A) holds the steps of a discrete function;
+    /// 0 when every function is sampled into a table.
+    /// </param>
+    internal SvgFeComponentTransfer(int input, float[]?[] tables, byte discrete = 0)
         : base([input])
     {
         this.tables = tables;
@@ -97,7 +86,7 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
         primitive = null;
         SvgElementTree tree = context.Tree;
         float[]?[] tables = new float[4][];
-        bool[] discrete = new bool[4];
+        int discrete = 0;
         bool any = false;
         for (int child = tree.GetFirstChild(context.Element); child >= 0; child = tree.GetNextSibling(child))
         {
@@ -115,8 +104,10 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
                 continue;
             }
 
-            // A later child of the same channel replaces an earlier one, even when the later one is the identity.
-            tables[channel] = CreateFunction(context, child, out discrete[channel]);
+            // A later child of the same channel replaces an earlier one, also its discrete flag, even when the later one
+            // is the identity.
+            tables[channel] = CreateFunction(context, child, out bool isDiscrete);
+            discrete = isDiscrete ? discrete | (1 << channel) : discrete & ~(1 << channel);
         }
 
         foreach (float[]? table in tables)
@@ -129,7 +120,7 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
             return SvgFilterBuildResult.PassThrough;
         }
 
-        primitive = new SvgFeComponentTransfer(context.GetInput(context.Attributes.In), tables, discrete);
+        primitive = new SvgFeComponentTransfer(context.GetInput(context.Attributes.In), tables, (byte)discrete);
         return SvgFilterBuildResult.Created;
     }
 
@@ -232,7 +223,10 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
         float[]? g = this.tables[1];
         float[]? b = this.tables[2];
         float[]? a = this.tables[3];
-        bool[] discrete = this.discrete;
+        bool discreteR = (this.discrete & 1) != 0;
+        bool discreteG = (this.discrete & 2) != 0;
+        bool discreteB = (this.discrete & 4) != 0;
+        bool discreteA = (this.discrete & 8) != 0;
         SvgColorInterpolation inputSpace = input.ColorSpace;
         SvgColorInterpolation space = context.ColorSpace;
         SvgColorInterpolation outputSpace = context.OutputColorSpace;
@@ -247,10 +241,10 @@ internal sealed class SvgFeComponentTransfer : SvgFilterPrimitive
                 // alpha can make it visible.
                 Vector4 color = SvgFilterColor.Convert(SvgFilterColor.Unpremultiply(row[x]), inputSpace, space);
                 color = new Vector4(
-                    Apply(r, discrete[0], color.X),
-                    Apply(g, discrete[1], color.Y),
-                    Apply(b, discrete[2], color.Z),
-                    Apply(a, discrete[3], color.W));
+                    Apply(r, discreteR, color.X),
+                    Apply(g, discreteG, color.Y),
+                    Apply(b, discreteB, color.Z),
+                    Apply(a, discreteA, color.W));
                 row[x] = SvgFilterColor.Premultiply(SvgFilterColor.Convert(color, space, outputSpace));
             }
         }

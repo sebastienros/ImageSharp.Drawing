@@ -374,11 +374,7 @@ internal sealed partial class SvgResolver : IDisposable
             throw new InvalidImageContentException($"The SVG document exceeds the node limit of {this.maxNodes} after use references are expanded.");
         }
 
-        int depth = parent.Depth + 1;
-        if (depth > this.maxDepth)
-        {
-            throw new InvalidImageContentException($"The SVG document exceeds the nesting depth limit of {this.maxDepth} through use references.");
-        }
+        int depth = this.GetChildDepth(parent.Depth);
 
         // A box query of an ancestor may have computed the style for the same parent style already.
         SvgComputedStyle parentStyle = parent.Style;
@@ -392,9 +388,19 @@ internal sealed partial class SvgResolver : IDisposable
 
         // The transform maps the user space of the element into the user space of its parent. With row vectors the
         // element transform comes first.
-        Matrix3x2 transform = this.TryGetLocalTransform(index, in style, parent.Viewport, depth, styleKey, useWidth, useHeight, out Matrix3x2 local)
-            ? local * parent.Transform
-            : parent.Transform;
+        // Only a transform that refers to a box (transform-box) needs the context of a box query, with the key and the
+        // depth of the element; every other element takes its transform without a copy of the style.
+        Matrix3x2 local;
+        bool hasLocal = NeedsStyledTransform(style.Geometry)
+            ? this.TryGetLocalTransform(
+                index,
+                new SvgResolveContext(in style, Matrix3x2.Identity, parent.Viewport, depth, styleKey),
+                null,
+                useWidth,
+                useHeight,
+                out local)
+            : this.TryGetLocalTransform(index, in style, parent.Viewport, out local);
+        Matrix3x2 transform = hasLocal ? local * parent.Transform : parent.Transform;
         SvgResolveContext context = new(in style, transform, parent.Viewport, depth, styleKey);
 
         // Clipping, masking, blending, and isolation wrap the content of the element. A composite that takes over the
@@ -697,6 +703,67 @@ internal sealed partial class SvgResolver : IDisposable
     internal void ExitReference() => this.referenceChain.RemoveAt(this.referenceChain.Count - 1);
 
     /// <summary>
+    /// Returns the depth of a child of an element, which counts against <see cref="SvgLimits.MaxNestingDepth"/>.
+    /// </summary>
+    /// <param name="depth">The depth of the element.</param>
+    /// <returns>The depth of the child.</returns>
+    /// <exception cref="InvalidImageContentException">The depth of the child exceeds the nesting depth limit.</exception>
+    private int GetChildDepth(int depth)
+    {
+        int childDepth = depth + 1;
+        if (childDepth > this.maxDepth)
+        {
+            throw new InvalidImageContentException($"The SVG document exceeds the nesting depth limit of {this.maxDepth} through use references.");
+        }
+
+        return childDepth;
+    }
+
+    /// <summary>
+    /// Finds the target of a <c>use</c> element for a box query and pushes the <c>use</c> element on the reference chain.
+    /// The caller calls <see cref="ExitReference"/> after it has computed the box of the target.
+    /// </summary>
+    /// <remarks>
+    /// The use element has no box when the reference is missing, when the target contains the use element, when the
+    /// conditional processing attributes of the target fail (the target does not render through the use element either),
+    /// or when the use element is already on the reference chain. The box of a use element is the box of its target, so a
+    /// chain of use elements recurses once per link; it counts against the depth limit, as it does in the walk, so a long
+    /// chain cannot exhaust the stack. The depth test comes before the cycle test of the chain.
+    /// </remarks>
+    /// <param name="element">The index of the <c>use</c> element.</param>
+    /// <param name="href">The reference of the <c>use</c> element.</param>
+    /// <param name="depth">The depth of the <c>use</c> element.</param>
+    /// <param name="target">When this method returns <see langword="true"/>, contains the index of the target.</param>
+    /// <param name="targetDepth">When this method returns <see langword="true"/>, contains the depth of the target.</param>
+    /// <returns><see langword="true"/> if the use element was pushed and the target has a box to ask for; otherwise, <see langword="false"/>.</returns>
+    /// <exception cref="InvalidImageContentException">The depth of the target exceeds the nesting depth limit.</exception>
+    private bool TryEnterUseTarget(int element, string? href, int depth, out int target, out int targetDepth)
+    {
+        target = -1;
+        targetDepth = 0;
+        if (href is null
+            || !this.tree.TryGetElementById(href, out target)
+            || (target <= element && element < this.tree[target].SubtreeEnd)
+            || (this.tree[target].HasConditionalAttributes && !this.PassesConditions(target)))
+        {
+            return false;
+        }
+
+        targetDepth = this.GetChildDepth(depth);
+        return this.TryEnterReference(element);
+    }
+
+    /// <summary>
+    /// Returns whether a child adds nothing to the box of its parent before its style is computed: a <c>symbol</c>, which
+    /// renders only through <c>use</c>, or an element whose conditional processing attributes fail.
+    /// </summary>
+    /// <param name="child">The index of the child.</param>
+    /// <param name="kind">The kind of the child.</param>
+    /// <returns><see langword="true"/> if the child is skipped; otherwise, <see langword="false"/>.</returns>
+    private bool IsSkippedInBox(int child, SvgElementKind kind)
+        => kind == SvgElementKind.Symbol || (this.tree[child].HasConditionalAttributes && !this.PassesConditions(child));
+
+    /// <summary>
     /// Computes the style of an element through its ancestors in the document, starting from the initial style. This is
     /// the style that the content of a <c>clipPath</c>, <c>mask</c>, <c>pattern</c>, or <c>marker</c> inherits, because
     /// such content inherits from its place in the document, not from the element that references it.
@@ -724,9 +791,16 @@ internal sealed partial class SvgResolver : IDisposable
     /// <returns><see langword="true"/> if the element has a transform; otherwise, <see langword="false"/>.</returns>
     internal bool TryGetLocalTransform(int index, in SvgComputedStyle style, SizeF referenceBox, out Matrix3x2 transform)
     {
+        // A context holds a copy of the style, so only the transform that asks for a box gets one.
         if (NeedsStyledTransform(style.Geometry))
         {
-            return this.TryGetStyledLocalTransform(index, in style, referenceBox, null, 0, 0, default, default, out transform);
+            return this.TryGetStyledLocalTransform(
+                index,
+                new SvgResolveContext(in style, Matrix3x2.Identity, referenceBox, 0),
+                null,
+                default,
+                default,
+                out transform);
         }
 
         if (!this.tree.TryGetTransform(index, out transform))
@@ -739,62 +813,51 @@ internal sealed partial class SvgResolver : IDisposable
     }
 
     /// <summary>
-    /// Returns the local transform of an element whose object bounding box the caller has computed, as
-    /// <see cref="TryGetLocalTransform(int, in SvgComputedStyle, SizeF, out Matrix3x2)"/> does.
+    /// Returns the local transform of an element, as
+    /// <see cref="TryGetLocalTransform(int, in SvgComputedStyle, SizeF, out Matrix3x2)"/> does, with the context that a
+    /// <c>transform-box</c> other than the view box asks for the box of the element with.
     /// </summary>
     /// <remarks>
-    /// A <c>transform-box</c> other than the view box refers to the box of the element. A box walk has that box when it
-    /// asks for the transform of a child, and passes it here: computing it again would walk the descendants of the child
-    /// a second time at every level, which doubles the work with each level of nesting.
+    /// A box walk has the object bounding box of a child when it asks for the transform of the child, and passes it in
+    /// <paramref name="objectBox"/>: computing it again would walk the descendants of the child a second time at every
+    /// level, which doubles the work with each level of nesting. Without a known box, the box is asked for with the style
+    /// key and the depth of <paramref name="boxContext"/>, so a group takes the box that a box query of an ancestor kept
+    /// for it. A viewport element that a <c>use</c> element references takes the size of the <c>use</c> element.
     /// </remarks>
     /// <param name="index">The element index.</param>
-    /// <param name="style">The computed style of the element.</param>
-    /// <param name="referenceBox">The size of the reference box for percentages of the origin.</param>
-    /// <param name="objectBox">The object bounding box of the element in its user space.</param>
-    /// <param name="transform">When this method returns <see langword="true"/>, contains the transform.</param>
-    /// <param name="useWidth">The <c>width</c> of the <c>use</c> element that references a viewport element, which sized <paramref name="objectBox"/>.</param>
-    /// <param name="useHeight">The <c>height</c> of the <c>use</c> element that references a viewport element.</param>
-    /// <returns><see langword="true"/> if the element has a transform; otherwise, <see langword="false"/>.</returns>
-    private bool TryGetLocalTransform(
-        int index,
-        in SvgComputedStyle style,
-        SizeF referenceBox,
-        RectangleF objectBox,
-        out Matrix3x2 transform,
-        SvgLength useWidth = default,
-        SvgLength useHeight = default)
-        => NeedsStyledTransform(style.Geometry)
-            ? this.TryGetStyledLocalTransform(index, in style, referenceBox, objectBox, 0, 0, useWidth, useHeight, out transform)
-            : this.TryGetLocalTransform(index, in style, referenceBox, out transform);
-
-    /// <summary>
-    /// Returns the local transform of an element in a walk, as
-    /// <see cref="TryGetLocalTransform(int, in SvgComputedStyle, SizeF, out Matrix3x2)"/> does. A <c>transform-box</c>
-    /// other than the view box asks for the box of the element with its style key and depth, so a group takes the box
-    /// that a box query of an ancestor kept for it, and a viewport element that a <c>use</c> element references takes the
-    /// size of the <c>use</c> element.
-    /// </summary>
-    /// <param name="index">The element index.</param>
-    /// <param name="style">The computed style of the element.</param>
-    /// <param name="referenceBox">The size of the reference box for percentages of the origin.</param>
-    /// <param name="depth">The depth of the element in the walk.</param>
-    /// <param name="styleKey">The key of <paramref name="style"/>, or 0.</param>
+    /// <param name="boxContext">
+    /// The context of the box query: the computed style of the element, the size of the reference box for percentages of
+    /// the origin as its viewport, and the depth and style key that a box query of the element uses.
+    /// </param>
+    /// <param name="objectBox">
+    /// The object bounding box of the element in its user space when the caller has computed it, or
+    /// <see langword="null"/>.
+    /// </param>
     /// <param name="useWidth">The <c>width</c> of the referencing <c>use</c> element, or unspecified.</param>
     /// <param name="useHeight">The <c>height</c> of the referencing <c>use</c> element, or unspecified.</param>
     /// <param name="transform">When this method returns <see langword="true"/>, contains the transform.</param>
     /// <returns><see langword="true"/> if the element has a transform; otherwise, <see langword="false"/>.</returns>
     private bool TryGetLocalTransform(
         int index,
-        in SvgComputedStyle style,
-        SizeF referenceBox,
-        int depth,
-        int styleKey,
+        in SvgResolveContext boxContext,
+        RectangleF? objectBox,
         SvgLength useWidth,
         SvgLength useHeight,
         out Matrix3x2 transform)
-        => NeedsStyledTransform(style.Geometry)
-            ? this.TryGetStyledLocalTransform(index, in style, referenceBox, null, depth, styleKey, useWidth, useHeight, out transform)
-            : this.TryGetLocalTransform(index, in style, referenceBox, out transform);
+    {
+        if (NeedsStyledTransform(boxContext.Style.Geometry))
+        {
+            return this.TryGetStyledLocalTransform(index, in boxContext, objectBox, useWidth, useHeight, out transform);
+        }
+
+        if (!this.tree.TryGetTransform(index, out transform))
+        {
+            return false;
+        }
+
+        transform = SvgComputedStyle.ApplyTransformOrigin(transform, boxContext.Style.GetTransformOrigin(boxContext.Viewport, this.units));
+        return true;
+    }
 
     /// <summary>
     /// Computes the object bounding box of an element in its own user space, as SVG defines it for
@@ -892,25 +955,8 @@ internal sealed partial class SvgResolver : IDisposable
 
             case SvgElementKind.Use:
             {
-                // A target whose conditional processing attributes fail does not render through the use element either.
                 SvgUseAttributes use = this.GetUseAttributes(element, context.Style);
-                if (use.Href is null
-                    || !this.tree.TryGetElementById(use.Href, out int target)
-                    || (target <= element && element < this.tree[target].SubtreeEnd)
-                    || (this.tree[target].HasConditionalAttributes && !this.PassesConditions(target)))
-                {
-                    return false;
-                }
-
-                // The box of a use element is the box of its target, so a chain of use elements recurses once per link.
-                // It counts against the depth limit, as it does in the walk, so a long chain cannot exhaust the stack.
-                int targetDepth = context.Depth + 1;
-                if (targetDepth > this.maxDepth)
-                {
-                    throw new InvalidImageContentException($"The SVG document exceeds the nesting depth limit of {this.maxDepth} through use references.");
-                }
-
-                if (!this.TryEnterReference(element))
+                if (!this.TryEnterUseTarget(element, use.Href, context.Depth, out int target, out int targetDepth))
                 {
                     return false;
                 }
@@ -944,7 +990,10 @@ internal sealed partial class SvgResolver : IDisposable
                 SvgUnitBasis useUnits = this.units.WithFont(context.Style.Text);
                 float x = SvgUnits.ToUser(use.X, context.Viewport.Width, context.Style.FontSize, useUnits, 0F);
                 float y = SvgUnits.ToUser(use.Y, context.Viewport.Height, context.Style.FontSize, useUnits, 0F);
-                Matrix3x2 transform = this.TryGetLocalTransform(target, in targetStyle, context.Viewport, box, out Matrix3x2 local, use.Width, use.Height)
+
+                // The box of the target is known, so the transform asks for no box and reads only the style and the
+                // viewport of the context.
+                Matrix3x2 transform = this.TryGetLocalTransform(target, in targetContext, box, use.Width, use.Height, out Matrix3x2 local)
                     ? local
                     : Matrix3x2.Identity;
 
@@ -1014,17 +1063,11 @@ internal sealed partial class SvgResolver : IDisposable
     {
         bounds = default;
         bool found = false;
-        int depth = context.Depth + 1;
-        if (depth > this.maxDepth)
-        {
-            throw new InvalidImageContentException($"The SVG document exceeds the nesting depth limit of {this.maxDepth} through use references.");
-        }
-
+        int depth = this.GetChildDepth(context.Depth);
         for (int child = this.tree.GetFirstChild(element); child >= 0; child = this.tree.GetNextSibling(child))
         {
-            // A symbol renders only through use, so as a child it draws nothing and adds nothing to the box.
             SvgElementKind kind = this.tree[child].Kind;
-            if (kind == SvgElementKind.Symbol || (this.tree[child].HasConditionalAttributes && !this.PassesConditions(child)))
+            if (this.IsSkippedInBox(child, kind))
             {
                 continue;
             }
@@ -1036,7 +1079,10 @@ internal sealed partial class SvgResolver : IDisposable
                 continue;
             }
 
-            Matrix3x2 transform = this.TryGetLocalTransform(child, in style, viewport, box, out Matrix3x2 local) ? local * contentTransform : contentTransform;
+            // The box of the child is known, so the transform reads only the style and the viewport of the context.
+            Matrix3x2 transform = this.TryGetLocalTransform(child, in childContext, box, default, default, out Matrix3x2 local)
+                ? local * contentTransform
+                : contentTransform;
             box = TransformBounds(box, transform);
             bounds = found ? RectangleF.Union(bounds, box) : box;
             found = true;
@@ -1248,8 +1294,8 @@ internal sealed partial class SvgResolver : IDisposable
 
     /// <summary>
     /// Returns the geometry of a shape in its user space, building it once per element and sharing it across every
-    /// <c>use</c> instance with the same viewport and font size. A shape whose attributes use <c>ch</c> or a math function
-    /// (<see cref="SvgElement.HasFontGeometry"/>) is built for each instance, because <c>ch</c> refers to its font.
+    /// <c>use</c> instance with the same viewport and font size. A shape whose attributes use <c>ch</c>, alone or in a math
+    /// function (<see cref="SvgElement.HasFontGeometry"/>), is built for each instance, because <c>ch</c> refers to its font.
     /// </summary>
     /// <param name="index">The element index.</param>
     /// <param name="kind">The element kind.</param>

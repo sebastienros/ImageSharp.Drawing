@@ -48,6 +48,8 @@ public class SvgCssUnitTests
     [InlineData("ellipse", "cx=\"10ch\" rx=\"10ch\" ry=\"5\"")]
     [InlineData("line", "x2=\"10ch\" stroke=\"black\"")]
     [InlineData("rect", "width=\"calc(5ch + 5ch)\" height=\"5\"")]
+    [InlineData("rect", "width=\"calc(min(10ch, 1000px) + 0%)\" height=\"5\"")]
+    [InlineData("rect", "width=\"max(1px, calc(10ch + 0px))\" height=\"5\"")]
     public void Ch_InTheGeometryOfAUsedShape_RefersToTheFontOfEachInstance(string kind, string attributes)
     {
         FontCollection fonts = new();
@@ -79,6 +81,66 @@ public class SvgCssUnitTests
         Assert.Equal(2, nodes.Length);
         Assert.Equal(expected[0], nodes[0].Path!.Bounds.Width, 2);
         Assert.Equal(expected[1], nodes[1].Path!.Bounds.Width, 2);
+    }
+
+    // A math function without ch refers to the viewport and the font size, as a percentage and em alone do, so two use
+    // instances with the same viewport and font size share the geometry of the shape.
+    [Fact]
+    public void MathFunctionWithoutCh_InTheGeometryOfAUsedShape_IsShared()
+    {
+        SvgDocument document = SvgDocument.Parse(
+            SvgOpen + "><defs><rect id=\"s\" width=\"calc(100% - 20px)\" height=\"5\"/></defs>"
+            + "<use href=\"#s\" font-size=\"20\"/><use href=\"#s\" y=\"10\" font-size=\"20\"/></svg>");
+        SvgRenderNode[] nodes = document.Nodes.ToArray();
+
+        Assert.Equal(2, nodes.Length);
+        Assert.Equal(380F, nodes[0].Path!.Bounds.Width, 3);
+        Assert.Same(nodes[0].Path, nodes[1].Path);
+    }
+
+    // ch inside a math function of a dash array refers to the font of the element that declares it, also when the same
+    // declaration computes for two fonts at one font size.
+    [Fact]
+    public void ChInAMathFunctionOfADashArray_RefersToTheFontOfEachInstance()
+    {
+        FontCollection fonts = new();
+        float[] expected = new float[2];
+        string[] names = ["OpenSans-Regular.ttf", "WendyOne-Regular.ttf"];
+        for (int i = 0; i < names.Length; i++)
+        {
+            FontFamily family = fonts.Add(TestFontUtilities.GetPath(names[i]));
+            Assert.True(family.CreateFont(10F).FontMetrics.TryGetGlyphMetrics(
+                new CodePoint('0'),
+                TextAttributes.None,
+                TextDecorations.None,
+                LayoutMode.HorizontalTopBottom,
+                ColorFontSupport.None,
+                default,
+                out FontGlyphMetrics zero));
+            expected[i] = 10F * 10F * zero.AdvanceWidth / zero.UnitsPerEm;
+        }
+
+        Assert.True(MathF.Abs(expected[0] - expected[1]) > 3F);
+
+        SvgDocument document = SvgDocument.Parse(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"40\"><defs>"
+            + "<path id=\"p\" d=\"M0 10 H240\" stroke=\"black\" stroke-width=\"10\" stroke-dasharray=\"calc(min(10ch, 200px) + 0px)\"/></defs>"
+            + "<use href=\"#p\" font-family=\"Open Sans\" font-size=\"10\"/>"
+            + "<use href=\"#p\" y=\"20\" font-family=\"Wendy One\" font-size=\"10\"/></svg>",
+            new SvgLoadOptions { FontCollection = fonts });
+        using Image<Rgba32> image = document.Render<Rgba32>();
+
+        // The first gap of each line starts at the end of its first dash.
+        for (int i = 0; i < 2; i++)
+        {
+            int x = 0;
+            while (x < image.Width && image[x, 10 + (20 * i)].A != 0)
+            {
+                x++;
+            }
+
+            Assert.InRange(x, expected[i] - 1F, expected[i] + 1F);
+        }
     }
 
     // Without a font, and for the font size itself, ch falls back to half the font size; ch in font-size refers to the

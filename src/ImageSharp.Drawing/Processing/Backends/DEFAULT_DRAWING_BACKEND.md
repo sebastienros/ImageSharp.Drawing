@@ -142,7 +142,7 @@ It owns worker-local scratch such as:
 - a second scratch reserved for path clip rasterization
 - a reusable path clip coverage buffer
 - one `PathClipBand` per clip descriptor index, which holds the rows of the last rasterized band of a path clip
-- one layer band buffer per nesting level of inline layers (`BeginLayerBand`), of the width of the widest layer band of that level so far and at least the tile height
+- one layer band buffer per nesting level of inline layers (`BeginLayerBand`), at least the tile height and at least as wide as the widest layer band of that level so far: the first band of a level sets the width, and a wider band grows the buffer to at least twice its width, capped at the destination width
 - the brush workspace
 
 This is how the backend avoids allocating fresh buffers for every row item during the hot parallel pass. Each `Parallel.For` worker gets one instance through `localInit` and returns it to a pool in `localFinally`. The loops plan their tasks as `ParallelRowIterator` of ImageSharp does: at most one task per band and per 4,096 pixels (`ParallelExecutionSettings.DefaultMinimumPixelsProcessedPerTask`), and at most the configured degree of parallelism. When that gives one task (one band, at most 4,096 pixels, or a degree of 1), the loop runs on the calling thread with one rented state instead of a `Parallel.For`. This applies to the scene rows of each segment, to the write-back of an apply item, and to the composite of a scoped layer.

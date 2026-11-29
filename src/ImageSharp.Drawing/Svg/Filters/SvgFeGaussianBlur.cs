@@ -166,16 +166,10 @@ internal sealed class SvgFeGaussianBlur : SvgFilterPrimitive
         int columnLength = columnBottom - columnTop;
         MemoryAllocator allocator = configuration.MemoryAllocator;
 
-        // The intermediate image holds the output columns over the input rows that the vertical pass reads. A wide and
-        // low output that reads a narrow and tall input would need the width of the one times the height of the other,
-        // far more pixels than either image, which the pixel limit of the engine bounds. So the output is blurred in
-        // chunks of columns whose intermediate image has at most as many pixels as the larger of the two images (or
-        // one strip of columns). A pixel of a chunk has the value it has in one pass over all columns, because the line
-        // of the chunk holds every input pixel within its reach. An output that is not wider than its input, which is
-        // every blur of a result with the same subregion, is one chunk.
-        long budget = Math.Max((long)area.Width * area.Height, (long)source.Width * source.Height);
-        long columns = budget / rows;
-        int chunkWidth = columns >= area.Width ? area.Width : (int)Math.Max(columns / StripWidth * StripWidth, StripWidth);
+        // The output is blurred in chunks of columns of whole strips (SvgFilterEngine.GetChunkWidth). A pixel of a chunk
+        // has the value it has in one pass over all columns, because the line of the chunk holds every input pixel within
+        // its reach. Every blur of a result with the same subregion is one chunk.
+        int chunkWidth = SvgFilterEngine.GetChunkWidth(area, source, rows, StripWidth);
         for (int chunkLeft = area.Left; chunkLeft < area.Right; chunkLeft += chunkWidth)
         {
             // The horizontal line spans the columns of the chunk widened by the reach, limited to where data can be:

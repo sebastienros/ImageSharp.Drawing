@@ -23,11 +23,13 @@ internal sealed class SvgCalcExpression
     /// </summary>
     /// <param name="operations">The program in postfix order, which the instance takes over.</param>
     /// <param name="hasPercentage">Whether the expression contains a percentage.</param>
+    /// <param name="hasCh">Whether a value of the program has the unit <c>ch</c>.</param>
     /// <param name="clampNonNegative">Whether a negative result becomes zero.</param>
-    public SvgCalcExpression(SvgCalcOperation[] operations, bool hasPercentage, bool clampNonNegative)
+    public SvgCalcExpression(SvgCalcOperation[] operations, bool hasPercentage, bool hasCh, bool clampNonNegative)
     {
         this.operations = operations;
         this.HasPercentage = hasPercentage;
+        this.HasCh = hasCh;
         this.ClampNonNegative = clampNonNegative;
     }
 
@@ -36,6 +38,13 @@ internal sealed class SvgCalcExpression
     /// percentages refer to.
     /// </summary>
     public bool HasPercentage { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether a value of the program has the unit <c>ch</c>, at any depth of nested functions,
+    /// so the result can depend on the font and not only on the font size. <see cref="Evaluate"/> reads the font only for
+    /// such a value.
+    /// </summary>
+    public bool HasCh { get; }
 
     /// <summary>
     /// Gets a value indicating whether a negative result becomes zero. CSS Values 4 clamps the result of a math function
@@ -49,7 +58,7 @@ internal sealed class SvgCalcExpression
     /// </summary>
     /// <returns>The expression; this instance when it already clamps.</returns>
     public SvgCalcExpression WithClampNonNegative()
-        => this.ClampNonNegative ? this : new SvgCalcExpression(this.operations, this.HasPercentage, true);
+        => this.ClampNonNegative ? this : new SvgCalcExpression(this.operations, this.HasPercentage, this.HasCh, true);
 
     /// <summary>
     /// Runs the program.

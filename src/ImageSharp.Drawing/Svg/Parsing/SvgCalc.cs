@@ -333,8 +333,17 @@ internal static class SvgCalc
     {
         if (term.Opaque || term.Slot == MixedSlot)
         {
-            // Only lengths and percentages can mix: numbers and angles each have one slot.
-            SvgCalcExpression expression = new([.. operations], (term.Types & Types.Percent) != 0, false);
+            // Only lengths and percentages can mix: numbers and angles each have one slot. Every value of the expression,
+            // nested functions and parentheses included, is one Value operation of the program, and the program is all
+            // that SvgCalcExpression.Evaluate reads, so a ch value of the program is the only way the result can depend
+            // on the font. The slot of the other operations is an argument count, not a unit, so only values count.
+            bool hasCh = false;
+            foreach (SvgCalcOperation operation in operations)
+            {
+                hasCh |= operation.Code == SvgCalcOperationCode.Value && operation.Slot == (int)SvgLengthUnit.Ch;
+            }
+
+            SvgCalcExpression expression = new([.. operations], (term.Types & Types.Percent) != 0, hasCh, false);
             return new SvgCalcResult(SvgCalcKind.Mixed, 0D, SvgLengthUnit.Unspecified, expression);
         }
 

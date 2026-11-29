@@ -117,7 +117,10 @@ internal sealed partial class SvgResolver
             return false;
         }
 
-        bounds = this.TryGetLocalTransform(child, in style, context.Viewport, box, out Matrix3x2 local) ? TransformBounds(box, local) : box;
+        // The box of the child is known, so the transform reads only the style and the viewport of the context.
+        bounds = this.TryGetLocalTransform(child, in childContext, box, default, default, out Matrix3x2 local)
+            ? TransformBounds(box, local)
+            : box;
         return true;
     }
 

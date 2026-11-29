@@ -378,7 +378,7 @@ internal sealed class SvgTextureBrush : Brush
             BrushWorkspace<TPixel> workspace)
         {
             int width = this.width;
-            int row = this.repeat ? Modulo(y + this.offsetY, this.height) : Math.Clamp(y + this.offsetY, 0, this.height - 1);
+            int row = this.repeat ? SvgIntegerMath.Modulo(y + this.offsetY, this.height) : Math.Clamp(y + this.offsetY, 0, this.height - 1);
             ReadOnlySpan<Rgba32> texels = pixels.Slice(row * width, width);
             float scale = this.opacity / 255F;
             int first = x + this.offsetX;
@@ -390,7 +390,7 @@ internal sealed class SvgTextureBrush : Brush
                 // pixel takes the pixel of zeros, which the conversion below gives the zero vector.
                 if (this.repeat)
                 {
-                    int column = Modulo(first, width);
+                    int column = SvgIntegerMath.Modulo(first, width);
                     for (int i = 0; i < overlays.Length; i++)
                     {
                         overlays[i] = scanline[i] <= 0F ? default : converted[column];
@@ -412,7 +412,7 @@ internal sealed class SvgTextureBrush : Brush
             Span<Vector4> colors = workspace.GetBlendScratch(scanline.Length, 3)[..scanline.Length];
             if (this.repeat)
             {
-                int column = Modulo(first, width);
+                int column = SvgIntegerMath.Modulo(first, width);
                 for (int i = 0; i < colors.Length; i++)
                 {
                     colors[i] = scanline[i] <= 0F ? Vector4.Zero : ToVector(texels[column]) * scale;
@@ -521,18 +521,6 @@ internal sealed class SvgTextureBrush : Brush
         }
 
         /// <summary>
-        /// Returns the non-negative remainder of an integer division.
-        /// </summary>
-        /// <param name="value">The dividend.</param>
-        /// <param name="size">The divisor, greater than zero.</param>
-        /// <returns>The remainder, in the range 0 to <paramref name="size"/> - 1.</returns>
-        private static int Modulo(int value, int size)
-        {
-            int remainder = value % size;
-            return remainder < 0 ? remainder + size : remainder;
-        }
-
-        /// <summary>
         /// Returns the texel that contains a point.
         /// </summary>
         /// <param name="pixels">The texels of the sampled level.</param>
@@ -568,9 +556,9 @@ internal sealed class SvgTextureBrush : Brush
                 // Index of an integer below 2^23 in magnitude is its true modulo with WrapMode.Repeat (see
                 // ApplyTranslated), and fu + 1 is exact, so the modulo of the integer and its successor give the indexes
                 // of Index without its float divisions. NaN fails the range test and takes the general path.
-                x0 = Modulo((int)fu, this.width);
+                x0 = SvgIntegerMath.Modulo((int)fu, this.width);
                 x1 = x0 == this.width - 1 ? 0 : x0 + 1;
-                int row = Modulo((int)fv, this.height);
+                int row = SvgIntegerMath.Modulo((int)fv, this.height);
                 y0 = row * this.width;
                 y1 = (row == this.height - 1 ? 0 : row + 1) * this.width;
             }

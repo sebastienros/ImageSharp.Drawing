@@ -133,16 +133,10 @@ internal sealed class SvgFeMorphology : SvgFilterPrimitive
             return;
         }
 
-        // The intermediate image holds the output columns over the input rows that the vertical pass reads. A wide and
-        // low output that reads a narrow and tall input would need the width of the one times the height of the other,
-        // far more pixels than either image, which the pixel limit of the engine bounds. So the output is computed in
-        // chunks of columns whose intermediate image has at most as many pixels as the larger of the two images (or
-        // one column). The extremum of a pixel does not depend on the chunk. An output that is not wider than its
-        // input is one chunk.
+        // The output is computed in chunks of columns (SvgFilterEngine.GetChunkWidth, at least one column). The extremum
+        // of a pixel does not depend on the chunk.
         int rows = bottom - top;
-        long budget = Math.Max((long)area.Width * area.Height, (long)source.Width * source.Height);
-        long columns = budget / rows;
-        int chunkWidth = columns >= area.Width ? area.Width : (int)Math.Max(columns, 1);
+        int chunkWidth = SvgFilterEngine.GetChunkWidth(area, source, rows, 1);
 
         // The lambdas cannot capture the in parameter: they get what they need of it.
         Configuration configuration = context.Configuration;

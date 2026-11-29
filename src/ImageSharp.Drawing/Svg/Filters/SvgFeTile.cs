@@ -93,9 +93,10 @@ internal sealed class SvgFeTile : SvgFilterPrimitive
         for (int y = area.Top; y < area.Bottom; y++)
         {
             // The tile row and the tile column of the first output pixel, with a modulo that is never negative.
-            ReadOnlySpan<Rgba32> source = input.GetRow(tile.Top + Modulo(y - tile.Top, tile.Height)).Slice(tile.Left - input.Area.Left, tile.Width);
+            int tileRow = tile.Top + SvgIntegerMath.Modulo(y - tile.Top, tile.Height);
+            ReadOnlySpan<Rgba32> source = input.GetRow(tileRow).Slice(tile.Left - input.Area.Left, tile.Width);
             Span<Rgba32> destination = output.GetRow(y);
-            int column = Modulo(area.Left - tile.Left, tile.Width);
+            int column = SvgIntegerMath.Modulo(area.Left - tile.Left, tile.Width);
 
             // Copy the tile row in runs: from the current column to the end of the tile, then whole tiles.
             int x = 0;
@@ -107,17 +108,5 @@ internal sealed class SvgFeTile : SvgFilterPrimitive
                 column = 0;
             }
         }
-    }
-
-    /// <summary>
-    /// Returns the remainder of a division that is never negative.
-    /// </summary>
-    /// <param name="value">The dividend.</param>
-    /// <param name="divisor">The divisor; greater than zero.</param>
-    /// <returns>The remainder in the range 0 to <paramref name="divisor"/> - 1.</returns>
-    private static int Modulo(int value, int divisor)
-    {
-        int remainder = value % divisor;
-        return remainder < 0 ? remainder + divisor : remainder;
     }
 }

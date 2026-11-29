@@ -268,7 +268,7 @@ internal sealed class SvgFeConvolveMatrix : SvgFilterPrimitive
         int firstRow = area.Top - this.targetY;
         for (int v = firstRow; v < firstRow + orderY - 1; v++)
         {
-            this.FillLine(input, edges, v, lineLeft, row, lines.Slice(Slot(v, orderY) * lineWidth, lineWidth));
+            this.FillLine(input, edges, v, lineLeft, row, lines.Slice(SvgIntegerMath.Modulo(v, orderY) * lineWidth, lineWidth));
         }
 
         ReadOnlySpan<float> weights = this.weights;
@@ -278,14 +278,14 @@ internal sealed class SvgFeConvolveMatrix : SvgFilterPrimitive
             // The window of row y spans the virtual rows y - targetY to y - targetY + orderY - 1; the last one is new.
             int top = y - this.targetY;
             int newest = top + orderY - 1;
-            this.FillLine(input, edges, newest, lineLeft, row, lines.Slice(Slot(newest, orderY) * lineWidth, lineWidth));
+            this.FillLine(input, edges, newest, lineLeft, row, lines.Slice(SvgIntegerMath.Modulo(newest, orderY) * lineWidth, lineWidth));
 
             // Accumulate tap by tap over the whole row: sums[x] += line[x + j] * weight. The inner loop is a
             // multiply-add of Vector4 values (four channels in one SIMD register) over contiguous memory.
             sums.Clear();
             for (int i = 0; i < orderY; i++)
             {
-                ReadOnlySpan<Vector4> line = lines.Slice(Slot(top + i, orderY) * lineWidth, lineWidth);
+                ReadOnlySpan<Vector4> line = lines.Slice(SvgIntegerMath.Modulo(top + i, orderY) * lineWidth, lineWidth);
                 ReadOnlySpan<float> rowWeights = weights.Slice(i * this.orderX, this.orderX);
                 for (int j = 0; j < rowWeights.Length; j++)
                 {
@@ -322,18 +322,6 @@ internal sealed class SvgFeConvolveMatrix : SvgFilterPrimitive
                 }
             }
         }
-    }
-
-    /// <summary>
-    /// Returns the ring slot of a virtual row.
-    /// </summary>
-    /// <param name="row">The virtual row.</param>
-    /// <param name="count">The number of slots.</param>
-    /// <returns>The slot, from 0 to <paramref name="count"/> - 1.</returns>
-    private static int Slot(int row, int count)
-    {
-        int slot = row % count;
-        return slot < 0 ? slot + count : slot;
     }
 
     /// <summary>
@@ -376,7 +364,7 @@ internal sealed class SvgFeConvolveMatrix : SvgFilterPrimitive
         return this.edgeMode switch
         {
             EdgeMode.Duplicate => offset < 0 ? start : start + length - 1,
-            EdgeMode.Wrap => start + Slot(offset, length),
+            EdgeMode.Wrap => start + SvgIntegerMath.Modulo(offset, length),
             _ => value
         };
     }
