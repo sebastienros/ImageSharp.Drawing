@@ -121,7 +121,7 @@ internal static partial class SvgTextPositioner
                 return false;
         }
 
-        length = SvgUnits.ToUser(value, layout.Viewport.Width, span.Style.FontSize, layout.Resolver.Units, 0F);
+        length = SvgUnits.ToUser(value, layout.Viewport.Width, span.Style.FontSize, layout.Resolver.Units.WithFont(span.Style.Text), 0F);
         return length > 0F && float.IsFinite(length);
     }
 

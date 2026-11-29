@@ -106,7 +106,7 @@ internal static partial class SvgTextPaths
             else
             {
                 float length = measure.Length;
-                float offset = SvgUnits.ToUser(attributes.StartOffset, length, pathSpan.Style.FontSize, resolver.Units, 0F);
+                float offset = SvgUnits.ToUser(attributes.StartOffset, length, pathSpan.Style.FontSize, resolver.Units.WithFont(pathSpan.Style.Text), 0F);
                 if (source != textPath
                     && attributes.StartOffset.Unit != SvgLengthUnit.Percent
                     && resolver.Tree.TryGetPathLength(source, out float authorLength))

@@ -222,6 +222,30 @@ public class SvgTextTests
     }
 
     [Fact]
+    public void FontMatching_DefaultFamilyIsPrimaryAlsoWhenAFallbackFamilyNamesIt()
+    {
+        // Text whose font-family list matches nothing uses the default family, before the other fallback families.
+        SvgLoadOptions options = new(SvgTextDirectionRenderTests.Options)
+        {
+            DefaultFontFamily = "Open Sans",
+            FallbackFontFamilies = ["Noto Sans KR", "Open Sans"],
+        };
+
+        Assert.Equal("Open Sans", Chain(new SvgFontMatcher(options), new SvgFontFamilyName("Nope")).Primary!.Family.Name);
+    }
+
+    [Fact]
+    public void FontMatching_EqualFamilyListsOfTwoDeclarationsShareOneChain()
+    {
+        SvgFontMatcher matcher = new(SvgTextDirectionRenderTests.Options);
+        SvgFontChain first = Chain(matcher, new SvgFontFamilyName("Noto Sans KR"), new SvgFontFamilyName(SvgGenericFontFamily.Serif));
+        SvgFontChain second = Chain(matcher, new SvgFontFamilyName("Noto Sans KR"), new SvgFontFamilyName(SvgGenericFontFamily.Serif));
+
+        Assert.Same(first, second);
+        Assert.NotSame(first, Chain(matcher, new SvgFontFamilyName("Open Sans"), new SvgFontFamilyName(SvgGenericFontFamily.Serif)));
+    }
+
+    [Fact]
     public void FontMatching_EmptyCollectionHasNoFontAndTextDrawsNothing()
     {
         SvgLoadOptions options = new() { FontCollection = new FontCollection() };

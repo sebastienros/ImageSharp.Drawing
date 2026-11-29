@@ -228,7 +228,7 @@ internal sealed partial class SvgTextCharacters
         int limit = this.resolver.MaxTextCharacters;
         if (this.text.Length > limit)
         {
-            throw new InvalidImageContentException($"The SVG document exceeds the text character limit of {limit} after use references are expanded.");
+            throw new InvalidImageContentException($"The SVG document exceeds the text character limit of {limit} after tref references are expanded.");
         }
     }
 

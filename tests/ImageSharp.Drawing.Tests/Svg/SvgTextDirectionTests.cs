@@ -88,6 +88,18 @@ public class SvgTextDirectionTests
     }
 
     [Fact]
+    public void Vertical_TextAnchorMeasuresTheExtentThatTextLengthScales()
+    {
+        // spacingAndGlyphs scales the two clusters to fill the 80 units of textLength, so end moves the chunk up by 80.
+        SvgTextLayout layout = Layout(
+            "<text id=\"t\" x=\"50\" y=\"100\" writing-mode=\"tb\" text-anchor=\"end\" textLength=\"80\" lengthAdjust=\"spacingAndGlyphs\">ab</text>",
+            "t");
+
+        Assert.Equal(20F, layout.Clusters[0].Y, 2);
+        Assert.Equal(100F, layout.Clusters[1].Y + (layout.Clusters[1].Width * layout.Clusters[1].ScaleX), 2);
+    }
+
+    [Fact]
     public void Vertical_WritingModeOnATspanHasNoEffect()
     {
         SvgTextLayout layout = Layout("<text id=\"t\" x=\"10\" y=\"50\">a<tspan writing-mode=\"tb\">b</tspan></text>", "t");
@@ -111,6 +123,28 @@ public class SvgTextDirectionTests
         // there for end.
         Assert.Equal(100F - a - b + (fraction * (a + b)), layout.Clusters[0].X, 3);
         Assert.Equal(layout.Clusters[0].X + a, layout.Clusters[1].X, 3);
+    }
+
+    [Theory]
+    [InlineData("ltr", "rtl", "start", 1F)]
+    [InlineData("ltr", "rtl", "middle", 0.5F)]
+    [InlineData("ltr", "rtl", "end", 0F)]
+    [InlineData("rtl", "ltr", "start", 0F)]
+    [InlineData("rtl", "ltr", "middle", 0.5F)]
+    [InlineData("rtl", "ltr", "end", 1F)]
+    public void TextAnchor_FollowsTheDirectionOfTheElementOfTheFirstCharacter(string text, string tspan, string anchor, float before)
+    {
+        // SVG 2, 11.5.1, "apply anchoring": start and end follow the direction of the element that holds the first
+        // character of the chunk, wherever the direction of the text element placed the chunk.
+        SvgTextLayout layout = Layout(
+            $"<text id=\"t\" x=\"10\" y=\"50\" direction=\"{text}\">ab<tspan x=\"100\" y=\"80\" direction=\"{tspan}\" text-anchor=\"{anchor}\">cd</tspan></text>",
+            "t");
+        float c = layout.Clusters[2].Width;
+        float d = layout.Clusters[3].Width;
+
+        // The share of the chunk that lies left of its start position.
+        Assert.Equal(100F - (before * (c + d)), layout.Clusters[2].X, 3);
+        Assert.Equal(layout.Clusters[2].X + c, layout.Clusters[3].X, 3);
     }
 
     [Fact]

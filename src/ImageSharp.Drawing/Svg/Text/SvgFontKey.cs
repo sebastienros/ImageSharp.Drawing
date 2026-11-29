@@ -8,8 +8,8 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 /// </summary>
 /// <remarks>
 /// The family list compares by reference. The parser creates one array per declaration and computed styles share it,
-/// so text that inherits one declaration shares one key; equal lists from different declarations only cost a second
-/// cache entry.
+/// so text that inherits one declaration shares one key. Equal lists from different declarations make different
+/// keys; <see cref="ByValue"/> compares the entries, so that such keys can share what is costly to build.
 /// </remarks>
 internal readonly struct SvgFontKey : IEquatable<SvgFontKey>
 {
@@ -27,6 +27,11 @@ internal readonly struct SvgFontKey : IEquatable<SvgFontKey>
         this.Style = style;
         this.Stretch = stretch;
     }
+
+    /// <summary>
+    /// Gets the comparer that treats keys with equal family entries as equal, whatever arrays hold the entries.
+    /// </summary>
+    public static IEqualityComparer<SvgFontKey> ByValue { get; } = new ValueComparer();
 
     /// <summary>
     /// Gets the <c>font-family</c> entries.
@@ -61,4 +66,47 @@ internal readonly struct SvgFontKey : IEquatable<SvgFontKey>
     /// <inheritdoc/>
     public override int GetHashCode()
         => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this.Families), this.Weight, this.Style, this.Stretch);
+
+    /// <summary>
+    /// Compares keys by the values of their family entries. Names compare by ordinal, so two keys are equal only when
+    /// every lookup of their entries gives the same faces.
+    /// </summary>
+    private sealed class ValueComparer : IEqualityComparer<SvgFontKey>
+    {
+        /// <inheritdoc/>
+        public bool Equals(SvgFontKey x, SvgFontKey y)
+        {
+            if (x.Weight != y.Weight || x.Style != y.Style || x.Stretch != y.Stretch || x.Families.Length != y.Families.Length)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < x.Families.Length; i++)
+            {
+                if (x.Families[i].Generic != y.Families[i].Generic
+                    || !string.Equals(x.Families[i].Name, y.Families[i].Name, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <inheritdoc/>
+        public int GetHashCode(SvgFontKey obj)
+        {
+            HashCode hash = default;
+            hash.Add(obj.Weight);
+            hash.Add(obj.Style);
+            hash.Add(obj.Stretch);
+            foreach (SvgFontFamilyName family in obj.Families)
+            {
+                hash.Add(family.Generic);
+                hash.Add(family.Name, StringComparer.Ordinal);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
 }

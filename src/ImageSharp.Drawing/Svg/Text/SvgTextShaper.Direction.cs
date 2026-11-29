@@ -291,14 +291,27 @@ internal sealed partial class SvgTextShaper
             ? (sbyte)2
             : root.Direction == SvgDirection.Rtl ? (sbyte)1 : (sbyte)0;
 
+        // A text chunk starts at an absolute position, as in stage 4. On a textPath the absolute position across the
+        // line does not apply there and starts no chunk, so it must not start one here either: stage 4 orders the
+        // clusters of one chunk by their visual positions, which count from the start of the chunk they were resolved in.
+        SvgTextCharacterFlags onPath = root.WritingMode == SvgWritingMode.HorizontalTb ? SvgTextCharacterFlags.HasX : SvgTextCharacterFlags.HasY;
         BidiScratch scratch = new();
         int start = 0;
         while (start < content.Text.Length)
         {
-            // A text chunk starts at an absolute position, as in stage 4.
             int end = start + 1;
-            while (end < content.Text.Length && (content.Characters[end].Flags & (SvgTextCharacterFlags.HasX | SvgTextCharacterFlags.HasY)) == 0)
+            while (end < content.Text.Length)
             {
+                ref readonly SvgTextCharacter character = ref content.Characters[end];
+                SvgTextCharacterFlags absolute = content.Spans[character.Span].TextPath >= 0
+                    ? onPath
+                    : SvgTextCharacterFlags.HasX | SvgTextCharacterFlags.HasY;
+
+                if ((character.Flags & absolute) != 0)
+                {
+                    break;
+                }
+
                 end++;
             }
 

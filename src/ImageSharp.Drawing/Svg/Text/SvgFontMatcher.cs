@@ -36,6 +36,7 @@ internal sealed class SvgFontMatcher
     private readonly SvgFontFamilyName[] fallbackFamilies;
     private readonly Dictionary<string, SvgFontFace[]> facesByName = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<SvgFontKey, SvgFontChain> chains = [];
+    private readonly Dictionary<SvgFontKey, SvgFontChain> chainsByValue = new(SvgFontKey.ByValue);
     private readonly Dictionary<(SvgFontFace Face, float Size, FontStyle Style), Font> fonts = [];
     private string[]? familyNames;
     private IReadOnlyFontCollection? collection;
@@ -82,7 +83,15 @@ internal sealed class SvgFontMatcher
         SvgFontKey key = new(style.FontFamily, style.FontWeight, style.FontStyle, style.FontStretch);
         if (!this.chains.TryGetValue(key, out SvgFontChain? chain))
         {
-            chain = new SvgFontChain(this, key);
+            // Every declaration has a family array of its own, so a document that repeats one font-family value on
+            // many elements makes many keys. They share one chain, found once per key by the values of its entries: a
+            // chain can hold a face of every family of the collection, and it caches the fallback face per code point.
+            if (!this.chainsByValue.TryGetValue(key, out chain))
+            {
+                chain = new SvgFontChain(this, key);
+                this.chainsByValue.Add(key, chain);
+            }
+
             this.chains.Add(key, chain);
         }
 

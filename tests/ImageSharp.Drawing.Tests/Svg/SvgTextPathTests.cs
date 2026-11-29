@@ -460,6 +460,34 @@ public class SvgTextPathTests
     }
 
     [Fact]
+    public void TextPath_AnIgnoredAbsolutePositionKeepsTheBidirectionalOrder()
+    {
+        // The y value does not apply on the path and starts no text chunk, so the four Hebrew letters are one
+        // right-to-left run: their visual order along the path is the reverse of their logical order.
+        SvgTextLayout layout = Layout(
+            FlatPath + "<text id=\"t\"><textPath href=\"#flat\">\u05D0\u05D1<tspan y=\"5\">\u05D2\u05D3</tspan></textPath></text>",
+            "t");
+        Span<SvgTextCluster> clusters = layout.Clusters;
+
+        Assert.Equal(4, clusters.Length);
+        Assert.True(clusters[3].X < clusters[2].X);
+        Assert.True(clusters[2].X < clusters[1].X);
+        Assert.True(clusters[1].X < clusters[0].X);
+    }
+
+    [Fact]
+    public void TextLength_ChRefersToTheFontOfTheElement()
+    {
+        // The x list and textLength resolve ch with the same font, so the text that textLength stretches from 0 ends
+        // where the x list places a character at the same length.
+        SvgTextLayout stretched = Layout("<text id=\"t\" x=\"0\" y=\"50\" textLength=\"10ch\">ab</text>", "t");
+        SvgTextLayout placed = Layout("<text id=\"t\" x=\"0 10ch\" y=\"50\">ab</text>", "t");
+        SvgTextCluster b = stretched.Clusters[1];
+
+        Assert.Equal(placed.Clusters[1].X, b.X + b.Advance, 2);
+    }
+
+    [Fact]
     public void TextLength_OnATextPathFitsTheTextAlongThePath()
     {
         SvgTextLayout layout = Layout(

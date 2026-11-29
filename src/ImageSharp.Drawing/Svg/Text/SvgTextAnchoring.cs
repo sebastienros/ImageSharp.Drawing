@@ -17,12 +17,16 @@ namespace SixLabors.ImageSharp.Drawing.Svg;
 internal static partial class SvgTextAnchoring
 {
     /// <summary>
-    /// Sets the sign of the inline direction of a chunk, -1 for a right-to-left chunk, so that <c>start</c> and
-    /// <c>end</c> follow the direction.
+    /// Adjusts, for the directions of a chunk, the two shares of its extent that decide its shift. Each share is the
+    /// part of the extent, from its left edge, that lies left of the start position of the chunk.
     /// </summary>
+    /// <param name="layout">The layout, for the direction of the <c>text</c> element.</param>
     /// <param name="style">The computed style of the first cluster of the chunk.</param>
-    /// <param name="direction">The sign, 1 on entry.</param>
-    static partial void ApplyDirection(in SvgComputedStyle style, ref float direction);
+    /// <param name="placed">The share that stage 4 placed left of the start position: 0 on entry, for a chunk that runs
+    /// rightward from it; 1 for a chunk that runs leftward.</param>
+    /// <param name="aligned">The share that the anchor asks for: on entry 0 for <c>start</c>, 0.5 for <c>middle</c>,
+    /// and 1 for <c>end</c>, as in a left-to-right chunk; a right-to-left chunk mirrors it.</param>
+    static partial void ApplyDirection(SvgTextLayout layout, in SvgComputedStyle style, ref float placed, ref float aligned);
 
     /// <summary>
     /// Shifts the chunks of a layout.
@@ -54,16 +58,26 @@ internal static partial class SvgTextAnchoring
     {
         SvgComputedStyle style = layout.Content.Spans[chunk[0].Span].Style;
         SvgTextAnchor anchor = style.Text.TextAnchor;
-        float direction = 1F;
-        ApplyDirection(in style, ref direction);
-        if (anchor == SvgTextAnchor.Start)
+        bool handled = false;
+        ApplyVerticalAnchor(layout, chunk, anchor, ref handled);
+        if (handled)
         {
             return;
         }
 
-        bool handled = false;
-        ApplyVerticalAnchor(layout, chunk, anchor, ref handled);
-        if (handled)
+        // The chunk moves by the difference of the two shares of its extent. The direction of the text element decides
+        // where stage 4 placed the chunk, and the direction of its first cluster what start and end mean, so a chunk
+        // whose first element has another direction than the text element also moves for start.
+        float placed = 0F;
+        float aligned = anchor switch
+        {
+            SvgTextAnchor.Start => 0F,
+            SvgTextAnchor.Middle => 0.5F,
+            _ => 1F
+        };
+
+        ApplyDirection(layout, in style, ref placed, ref aligned);
+        if (aligned == placed)
         {
             return;
         }
@@ -76,9 +90,7 @@ internal static partial class SvgTextAnchoring
             max = MathF.Max(max, cluster.X + (cluster.Width * cluster.ScaleX));
         }
 
-        float extent = max - min;
-        float shift = anchor == SvgTextAnchor.Middle ? -extent / 2F : -extent;
-        shift *= direction;
+        float shift = (placed - aligned) * (max - min);
         foreach (ref SvgTextCluster cluster in chunk)
         {
             cluster.X += shift;
@@ -86,12 +98,12 @@ internal static partial class SvgTextAnchoring
     }
 
     /// <summary>
-    /// Shifts a chunk of vertical text along y for <c>middle</c> and <c>end</c>, and sets <paramref name="handled"/>.
-    /// A horizontal chunk shifts along x.
+    /// Shifts a chunk of vertical text along y for <c>middle</c> and <c>end</c>, and sets <paramref name="handled"/>,
+    /// also for <c>start</c>, which does not move it. A horizontal chunk shifts along x.
     /// </summary>
     /// <param name="layout">The layout.</param>
     /// <param name="chunk">The clusters of the chunk.</param>
-    /// <param name="anchor">The anchor of the chunk, <c>middle</c> or <c>end</c>.</param>
+    /// <param name="anchor">The anchor of the chunk.</param>
     /// <param name="handled">Whether the hook shifted the chunk; <see langword="false"/> on entry.</param>
     static partial void ApplyVerticalAnchor(SvgTextLayout layout, Span<SvgTextCluster> chunk, SvgTextAnchor anchor, ref bool handled);
 }
